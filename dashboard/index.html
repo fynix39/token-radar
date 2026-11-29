@@ -20,7 +20,7 @@
 </header>
 
 <section class="strip" id="integrity">
-  <h2>Integrity strip — the dashboard checks its own numbers</h2>
+  <h2>Integrity strip</h2>
   <p id="integrity-text"></p>
   <div id="integrity-checks"></div>
 </section>
@@ -109,7 +109,14 @@
     <tbody id="twoblind-rows"></tbody>
   </table>
   <p id="twoblind-note"></p>
-  <h3 id="conformal-h">Conformal intervals — per-category 80% ranges, coverage tested blind</h3>
+  <h3 id="candidates-h">Wider candidate search — every further idea, same two tests</h3>
+  <p id="candidates-text"></p>
+  <table id="candidates">
+    <thead><tr><th>Candidate</th><th>Family</th><th class="num">Leave-one-out</th><th class="num">Walk-forward</th><th class="num">Δ LOO</th><th class="num">Δ walk-forward</th><th>Verdict</th></tr></thead>
+    <tbody id="candidates-rows"></tbody>
+  </table>
+  <p id="candidates-note"></p>
+  <h3 id="conformal-h">Conformal intervals</h3>
   <p id="conformal-text"></p>
   <table id="conformal">
     <thead><tr><th>Category</th><th class="num">Comps</th><th class="num">Half-width (log)</th><th class="num">Blind coverage</th><th class="num">Tested</th></tr></thead>
@@ -119,7 +126,7 @@
 </section>
 
 <section class="odds" id="odds">
-  <h2>Launch odds — how often protocols like this one already have a token</h2>
+  <h2>Launch odds</h2>
   <p id="odds-text"></p>
   <h3>Token rate by age</h3>
   <table id="odds-buckets">
@@ -163,7 +170,6 @@
   <h2>Model source — the formula, and the code that runs it</h2>
   <p id="source-text"></p>
   <pre id="source-code"></pre>
-  <p id="source-note"></p>
 </section>
 
 <section class="live" id="live">
@@ -176,7 +182,7 @@
 </section>
 
 <section class="audit" id="audit">
-  <h2>Audit — every protocol the board does not rank, with the reason</h2>
+  <h2>Audit</h2>
   <p id="audit-text"></p>
   <table id="audit-table">
     <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th>Why it is not ranked</th></tr></thead>

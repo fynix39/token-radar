@@ -6,7 +6,9 @@
 // of implied values in the browser and shows PASS/FAIL.
 // Query params for screenshots: ?shot=detail&slug=<slug> opens a detail view,
 // ?shot=filtered&category=<name> applies a category filter, ?shot=validation scrolls to the model
-// and validation panel, ?shot=odds scrolls to the launch odds, ?shot=portfolio plans a farm set
+// and validation panel, ?shot=twoblind scrolls to the two-blind test, ?shot=candidates
+// scrolls to the wider candidate search, ?shot=odds scrolls to the launch odds, ?shot=portfolio
+// plans a farm set
 // for the $1,000 / 10-hour preset and scrolls to the planner, ?shot=audit scrolls to the audit.
 (function () {
   'use strict';
@@ -112,9 +114,7 @@
     'Implied value = exp(' + f.intercept.toFixed(2) + ' + ' + f.slope.toFixed(2) +
     '·log(TVL)) — the fitted curve alone, nothing else. The curve is fitted by least squares on ' +
     'the ' + f.comps + ' protocols that already trade: the slope of ' + f.slope.toFixed(2) +
-    ' says bigger protocols trade at lower multiples, so the curve values size sub-linearly. The ' +
-    'curve form itself was picked, not assumed: three forms were compared by two blind tests ' +
-    '(leave-one-out and a seeded random-half split), and the ' + chosenForm.label + ' won on both. ' +
+    ' says bigger protocols trade at lower multiples, so the curve values size sub-linearly. ' +
     'Then every post-fit term — the category effect, the growth, maturity and chain multipliers — ' +
     'was put to a stricter two-blind test (leave-one-out AND a five-cutoff chronological ' +
     'walk-forward, removal and addition framings, 0.01 margin) — and none earned its keep. Against the flat ' +
@@ -123,9 +123,8 @@
     ') and leave-one-out by ×' + ab.two_blind.improvement_loo.toFixed(2) +
     ' (' + ab.two_blind.baseline_loo.toFixed(2) + ' to ' + ab.two_blind.chosen_loo.toFixed(2) +
     ') in median |log error|. Every row also names its nearest traded comparable and its eight ' +
-    'nearest size neighbours — but as comparables only: five neighbour-blend designs were tested ' +
-    'as a pricing input and all failed the split test (the best LOO gain reversed out of sample, ' +
-    'and thin-category rows got worse), so the blend weight is 0 and the curve alone prices the ' +
+    'nearest size neighbours — as comparables only: five blend designs failed the split test, ' +
+    'so the blend weight is 0 and the curve alone prices the ' +
     'board. Expected value is the implied value times the launch odds, so a huge launch that ' +
     'rarely happens ranks below a smaller launch that usually does.';
   $('valid-rows').innerHTML =
@@ -148,7 +147,7 @@
   $('valid-note').textContent =
     'Ratios span four orders of magnitude, so no curve predicts a launch closely. The validation ' +
     'shows the fitted curve beats a flat multiple on held-out comps — and the ranges say how far ' +
-    'to trust any one row\'s place.';
+    'to trust any one row.';
   // Ablation table: top 12 configs plus the best full-effect config.
   var bestEffectRow = ab.rows.find(function (r) { return r.terms.effect && r.shrinkage_k === 5; });
   var abShown = ab.rows.slice(0, 12);
@@ -170,8 +169,7 @@
     'The full ' + ab.rows.length + '-row table is in board.json and the research note. The ex-CEX filter ' +
     'was not adopted: it helps some configs and hurts others, so there is no reliable signal in it. ' +
     'Age still enters the model — through the launch odds, not through a multiplier the blind test ' +
-    'rejected. This 35-config table is supporting evidence; the DECISION is the two-blind test below, ' +
-    'which re-tests every term on leave-one-out and a chronological walk-forward instead of the split.';
+    'rejected. This 35-config table is supporting evidence; the DECISION is the two-blind test below.';
 
   // Two-blind term test: a delta is (error without) minus (error with); keep needs all four > margin.
   var tb = ab.two_blind;
@@ -197,8 +195,27 @@
     (matTest ? matTest.remove_loo_delta.toFixed(3) : '—') + ' but hurts walk-forward by ' +
     (matTest ? matTest.remove_wf_delta.toFixed(3) : '—') + ' — signal on one test, noise on the ' +
     'other, so it fails the rule that both tests must agree. The effect hurts both tests outright. ' +
-    'No term survives both framings on both tests, so the board stays curve-only — re-confirmed ' +
-    'with a stricter test than radar-6\'s tie band, not re-imposed. Exact numbers are in board.json.';
+    'No term survives both framings on both tests, so the board stays curve-only.';
+
+  // Wider candidate search: further ideas on the same two blind tests.
+  var cs = ab.candidate_search;
+  $('candidates-text').textContent = cs.summary;
+  $('candidates-rows').innerHTML = cs.candidates.map(function (c) {
+    function delta(d) { return (d > 0 ? '+' : '') + d.toFixed(3); }
+    return '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.family) + '</td>' +
+      '<td class="num">' + c.loo.toFixed(2) + '</td><td class="num">' + c.wf.toFixed(2) + '</td>' +
+      '<td class="num">' + delta(c.loo_delta) + '</td><td class="num">' + delta(c.wf_delta) + '</td>' +
+      '<td>' + (c.kept ? '<span class="badge">KEPT</span>' : 'dropped') + '</td></tr>';
+  }).join('');
+  var nearMiss = cs.candidates.slice().sort(function (a, b) { return (b.loo_delta + b.wf_delta) - (a.loo_delta + a.wf_delta); })[0];
+  $('candidates-note').textContent =
+    'Deltas are the curve-only error minus the candidate\'s error: positive says the candidate helps. ' +
+    'Against the starter model (TVL × 0.25 × growth × maturity, no fit at all) the fitted curve improves ' +
+    'walk-forward by ×' + cs.improvement_vs_starter_wf.toFixed(2) + ' (' + cs.starter_wf.toFixed(2) + ' to ' +
+    cs.reference_wf.toFixed(2) + ') and leave-one-out by ×' + cs.improvement_vs_starter_loo.toFixed(2) +
+    ' (' + cs.starter_loo.toFixed(2) + ' to ' + cs.reference_loo.toFixed(2) + '). The closest candidate is ' +
+    (nearMiss ? nearMiss.name + ' (Δ ' + nearMiss.loo_delta.toFixed(3) + ' / ' + nearMiss.wf_delta.toFixed(3) +
+    ') — it helps one test and hurts the other.' : 'none.');
 
   // Conformal intervals.
   var cf = R.conformal;
@@ -207,8 +224,7 @@
     'half-width, the 80th percentile of that category\'s leave-one-out |log error| (global ' +
     cf.global_q80.toFixed(2) + ' where a category has fewer than eight comps). Coverage was tested ' +
     'blind — each interval built from the other comps only — and ' + Math.round(cf.overall_coverage * 100) +
-    '% of the ' + cf.overall_tested + ' held-out comps fall inside, against the 80% target. ' +
-    'Categories under 30 comps have a noisy coverage read; the tested count is printed beside it.';
+    '% of the ' + cf.overall_tested + ' held-out comps fall inside, against the 80% target.';
   $('conformal-rows').innerHTML = cf.categories.map(function (r) {
     return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td>' +
       '<td class="num">' + r.q80.toFixed(2) + '</td>' +
@@ -224,8 +240,7 @@
     'range, so the interval is honest about not knowing. ' : '') +
     (sharpConf ? sharpConf.category + ' is the sharpest (half-width ' + sharpConf.q80.toFixed(2) +
     ', coverage ' + Math.round(sharpConf.coverage * 100) + '%). ' : '') +
-    'The interval is a range for the launch\'s scale, not a promise: verdicts still follow the ' +
-    'P10 of the bootstrap value range.';
+    'The interval is a range for the launch\'s scale, not a promise.';
 
   // Curve-form comparison.
   $('forms-text').textContent =
@@ -243,13 +258,8 @@
 
   // Leave-one-out by category.
   var catloo = v.loo_by_category.slice().sort(function (a, b) { return a.median_abs_log_error - b.median_abs_log_error; });
-  var bestCat = catloo[0];
-  var worstCat = catloo[catloo.length - 1];
   $('catloo-text').textContent =
-    'The same leave-one-out test, grouped by category, for the ' + catloo.length + ' categories with ' +
-    'at least five trading peers, best first. The curve predicts ' + bestCat.category + ' best (' +
-    bestCat.median_abs_log_error.toFixed(2) + ') and ' + worstCat.category + ' worst (' +
-    worstCat.median_abs_log_error.toFixed(2) + ').';
+    'The same leave-one-out test, grouped by category, best first.';
   $('catloo-rows').innerHTML = catloo.map(function (r) {
     return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td>' +
       '<td class="num">' + r.median_abs_log_error.toFixed(2) + '</td>' +
@@ -263,7 +273,7 @@
     'pools), of which ' + od.cohort_tokened + ' already have a token (global ' +
     Math.round(od.global_rate * 100) + '%). A row\'s odds are its category-and-age cell\'s token ' +
     'rate, shrunk toward the bucket rate where the cell is thin. The odds are a cohort rate, never ' +
-    'a launch date: the snapshot has no launch dates, so no launch clock is built or claimed.';
+    'a launch date.';
   $('odds-bucket-rows').innerHTML = od.buckets.map(function (b) {
     return '<tr><td>' + esc(b.label) + '</td><td class="num">' + b.n + '</td>' +
       '<td class="num">' + b.tokened + '</td><td class="num"><b>' + Math.round(b.rate * 100) + '%</b></td></tr>';
@@ -297,15 +307,13 @@
     (ov.split_cutoff || '—') + ', tested on the ' + ov.split_test_n + ' after: Brier ' +
     ov.split_brier.toFixed(4) + ' vs base ' + ov.split_brier_base.toFixed(4) + '</dd>';
   $('odds-note').textContent =
-    'Caveat: the cohort is survivors — protocols that died without a token may never reach a ' +
-    'snapshot this size, so the rates are an upper read, not a promise.';
+    'Caveat: the cohort is survivors, so the rates are an upper read, not a promise.';
 
   // Movers.
   var movers = R.rows.filter(function (r) { return r.change_7d !== null; })
     .sort(function (a, b) { return b.change_7d - a.change_7d; }).slice(0, 8);
   $('movers-text').textContent =
-    'The eight board rows with the strongest seven-day TVL growth; the rank column says where the ' +
-    'model already puts them.';
+    'The eight board rows with the strongest seven-day TVL growth.';
   $('movers-rows').innerHTML = movers.map(function (r) {
     return '<tr data-slug="' + esc(r.slug) + '"><td class="rank">' + r.rank + '</td>' +
       '<td><span class="name">' + esc(r.name) + '</span>' +
@@ -319,7 +327,7 @@
   // Live tokens.
   $('live-text').textContent =
     'These protocols already trade, so they are not ranked by the model. They are the peers the ' +
-    'curve is fitted on, shown at the market\'s own values.';
+    'curve is fitted on.';
   $('live-rows').innerHTML = R.live.map(function (r) {
     return '<tr><td><span class="name">' + esc(r.name) + '</span></td>' +
       '<td class="cat">' + esc(r.category || '—') + '</td>' +
@@ -332,8 +340,7 @@
   $('audit-text').textContent =
     'The snapshot holds ' + c.total + ' protocols: ' + c.ranked + ' ranked, ' + c.live +
     ' already trading, and ' + c.excluded + ' pre-token protocols not ranked — each listed here with ' +
-    'its reason, so all ' + (c.ranked + c.excluded) + ' pre-token protocols are accounted for. ' +
-    'Exchanges are not protocol launches to farm; versioned pools are a release of another protocol.';
+    'its reason, so all ' + (c.ranked + c.excluded) + ' pre-token protocols are accounted for.';
   $('audit-rows').innerHTML = R.audit.map(function (r) {
     return '<tr><td><span class="name">' + esc(r.name) + '</span></td>' +
       '<td class="cat">' + esc(r.category || '—') + '</td>' +
@@ -351,8 +358,7 @@
   $('planner-text').textContent =
     'Give the planner a capital budget and weekly hours, and it picks the farms that maximise ' +
     'expected value per dollar of farm cost — skipping P10-skip rows — until the budget or the time ' +
-    'runs out. The plan shows total capital, weekly time, expected value and P10 economics. No ' +
-    'airdrop yield is invented: the per-dollar figures are screening ratios, not returns.';
+    'runs out. No airdrop yield is invented: the per-dollar figures are screening ratios, not returns.';
   $('plan-presets').innerHTML = PRESETS.map(function (p, i) {
     return '<button type="button" data-preset="' + i + '">' + esc(p.label) + '</button>';
   }).join('');
@@ -422,7 +428,7 @@
     '-protocol cohort; the board is sorted by implied value. The full source is in the repository: ' +
     'lib/model.ts holds the model, main.ts writes the board, the dashboard and the dossier.';
   $('source-code').textContent =
-    '// lib/model.ts — the fitted curve, and nothing else (radar-7)\n' +
+    '// lib/model.ts — the fitted curve, and nothing else (radar-8)\n' +
     'const fit = fitModel(comps, "loglog");\n' +
     '//   log(mcap) = ' + f.intercept.toFixed(2) + ' + ' + f.slope.toFixed(2) + ' x log(TVL), R² ' + f.r2.toFixed(2) + ', ' + f.comps + ' comps\n' +
     '//   walk-forward x' + ab.two_blind.improvement_wf.toFixed(2) + ', leave-one-out x' + ab.two_blind.improvement_loo.toFixed(2) + ' over the flat per-category multiple\n' +
@@ -434,13 +440,7 @@
     'const odds = oddsFor(p, oddsTable); // empirical cohort rate, category x age\n' +
     'const expected = implied * odds.rate; // the launch, weighted by how often it happens\n' +
     '// conformal 80%: exp(log_pred +/- q80[category]) — blind coverage ' +
-    Math.round(R.conformal.overall_coverage * 100) + '% on ' + R.conformal.overall_tested + ' held-out comps\n' +
-    '// rank ranges and value ranges: 200 bootstrap refits of the curve, seeded\n' +
-    '// farm verdicts: netted at the P10 of the value range, never the point estimate';
-  $('source-note').textContent =
-    'Neighbour blending is weight 0 by design: five blend designs failed the split test in radar-5, ' +
-    'so the neighbours stay comparables.';
-
+    Math.round(R.conformal.overall_coverage * 100) + '% on ' + R.conformal.overall_tested + ' held-out comps';
   // Filters.
   var cats = Array.from(new Set(R.rows.map(function (r) { return r.category || '(uncategorised)'; }))).sort();
   var chains = Array.from(new Set(R.rows.flatMap(function (r) { return r.chains; }))).sort();
@@ -610,6 +610,10 @@
   } else if (shot === 'twoblind') {
     render();
     document.getElementById('twoblind-h').scrollIntoView();
+    return;
+  } else if (shot === 'candidates') {
+    render();
+    document.getElementById('candidates-h').scrollIntoView();
     return;
   } else if (shot === 'conformal') {
     render();

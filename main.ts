@@ -112,6 +112,8 @@ const abLine = ab.rows
   .join(', ');
 const tb = ab.two_blind;
 const tbLine = tb.tests.map((t) => `${t.term} ${t.kept ? 'KEPT' : 'dropped'} (remove ${t.remove_loo_delta}/${t.remove_wf_delta}, add ${t.add_loo_delta ?? 'n/a'}/${t.add_wf_delta ?? 'n/a'})`).join('; ');
+const cs = ab.candidate_search;
+const csLine = `${cs.candidates.length} candidates, ${cs.candidates.filter((c) => c.kept).length} kept; closest ${[...cs.candidates].sort((a, b) => b.wf_delta - a.wf_delta)[0]!.name} (WF delta ${[...cs.candidates].sort((a, b) => b.wf_delta - a.wf_delta)[0]!.wf_delta}, LOO delta ${[...cs.candidates].sort((a, b) => b.wf_delta - a.wf_delta)[0]!.loo_delta})`;
 const cf = radar.conformal;
 const topEv = [...board].sort((a, b) => b.expected_value_usd - a.expected_value_usd)[0]!;
 // The dossier text is built from the dashboard output, capped at TEXT_MAX_BYTES: log the total so
@@ -125,6 +127,7 @@ process.stdout.write(
     `token radar: leave-one-out median |log error| ${v.loo_median_abs_log_error} (flat-median baseline ${v.loo_median_abs_log_error_baseline}), hit within 2x ${(v.loo_hit_within_2x * 100).toFixed(0)}% vs ${(v.loo_hit_within_2x_baseline * 100).toFixed(0)}%; split ${v.split_median_abs_log_error ?? 'n/a'} on ${v.split_test_n} held-out comps; walk-forward ${v.walkforward_median_abs_log_error ?? 'n/a'} on ${v.walkforward_test_n} newer comps; ranks from ${v.refits} refits\n` +
     `token radar: ablation of ${ab.rows.length} configs (LOO + split, lower wins), top 5: ${abLine}; chosen ${ab.rows.find((r) => r.chosen)?.name ?? 'n/a'}\n` +
     `token radar: two-blind term test (LOO + 5-cutoff walk-forward, margin ${tb.margin}): ${tbLine}; improvement over flat multiple walk-forward x${tb.improvement_wf} (baseline ${tb.baseline_wf} to ${tb.chosen_wf}), LOO x${tb.improvement_loo} (baseline ${tb.baseline_loo} to ${tb.chosen_loo})\n` +
+    `token radar: wider candidate search (same two blind tests): ${csLine}; curve vs starter walk-forward x${cs.improvement_vs_starter_wf} (${cs.starter_wf} to ${cs.reference_wf}), LOO x${cs.improvement_vs_starter_loo} (${cs.starter_loo} to ${cs.reference_loo})\n` +
     `token radar: conformal 80% intervals per category: blind coverage ${cf.overall_coverage} on ${cf.overall_tested} held-out comps (target ${cf.target}), global q80 ${cf.global_q80}\n` +
     `token radar: launch odds over ${od.cohort_n} dated protocols (${od.cohort_tokened} tokened, global ${od.global_rate}): LOO Brier ${od.validation.loo_brier} vs base ${od.validation.loo_brier_base}, log loss ${od.validation.loo_log_loss} vs ${od.validation.loo_log_loss_base}; time-split Brier ${od.validation.split_brier} vs base ${od.validation.split_brier_base}\n` +
     `token radar: top implied ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}; top expected value ${topEv.name} $${topEv.expected_value_usd.toLocaleString('en-US')} (odds ${topEv.model.odds.rate})\n` +

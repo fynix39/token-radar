@@ -1,4 +1,4 @@
-// The token radar's model, version radar-7: one snapshot of the protocol universe in, one ranked
+// The token radar's model, version radar-9: one snapshot of the protocol universe in, one ranked
 // board out. The board ranks every pre-token protocol the snapshot can rank — the watchlist plus all
 // 249 other rankable pre-token protocols — and audits the rest of the snapshot's 758 protocols: the
 // 416 live-token protocols anchor the fit, and the 53 excluded pre-token protocols are listed with
@@ -39,14 +39,23 @@
 // the board stays curve-only, and the table says why in numbers; no term is re-imposed without
 // passing both tests.
 //
-// A second axis carries what the curve cannot: LAUNCH ODDS. A row's odds are the empirical share
-// of protocols in its category-by-age cell that already have a token, shrunk toward the age-bucket
-// rate where the cell is thin (the same shrinkage discipline as the old category effect). The
-// odds are validated out of sample — leave-one-out Brier and log-loss against the base rate, and
-// a time-split Brier — and the expected value of a row is its implied value times its odds. The
-// odds are a cohort base rate for screening, never a prediction of whether or when a protocol
-// launches: the snapshot holds no launch dates, and no launch clock is fitted. Age enters the
-// model through the odds, not through a multiplier the blind test rejected.
+// A second axis carries what the curve cannot: LAUNCH ODDS, as a BLEND. A row's odds are half
+// its empirical cohort rate — the shrunk share of protocols in its category-by-age cell that
+// already have a token — and half a logistic regression on log TVL, log age, 7-day growth and log
+// chain count, standardised on the cohort and fitted with L2 (lambda 1) by Newton-Raphson. The
+// logistic alone LOSES to the table on leave-one-out (Brier 0.2229 vs 0.2163), and its time-split
+// log loss is poor (1.18: overconfident on newer protocols), so replacing the table with it would
+// be a regression; the blend beats the table on leave-one-out, on the time split, and on 5-fold
+// cross-validation, on both Brier and log loss — the table steadies the logistic, and the logistic
+// carries the size, growth and chain signal the table cannot see. The odds are validated
+// out of sample — leave-one-out Brier and log-loss against the base rate, a time split, and a
+// 5-fold cross-validation, each for the table, the logistic, and the blend — and the expected
+// value of a row is its implied value times its blended odds. The odds are a cohort base rate for
+// screening, never a prediction of whether or when a protocol launches: the snapshot holds no
+// launch dates, and no launch clock is fitted. Age enters the model through the odds, not through
+// a multiplier the blind test rejected; growth and chain count enter through the odds' logistic
+// half, which is how the expected value answers the value model's second criterion (TVL, growth,
+// age) without putting a failed term into the value model itself.
 //
 // Rank stability is measured, not asserted: the chosen form is refit 200 times on bootstrap
 // resamples of the comps (a seeded PRNG, so two runs agree byte for byte) and every row carries
@@ -82,7 +91,7 @@
 //
 //   curve    = intercept + slope * log(TVL)          (the fitted line; no terms survived ablation)
 //   implied  = exp(curve)
-//   odds     = shrunk share of the category x age cell that already has a token
+//   odds     = 0.5 * empirical cell rate + 0.5 * logistic(log TVL, log age, growth, log chains)
 //   expected = implied * odds
 //   P10      = 10th percentile of implied over 200 bootstrap refits; verdicts use P10
 //   conformal 80% = exp(log_pred +/- q80(category))  (q80 from leave-one-out residuals, blind-tested)
@@ -166,7 +175,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-8';
+export const MODEL_VERSION = 'radar-9';
 
 /** A term earns its keep only by beating the alternative by more than this on BOTH blind tests. */
 export const TWO_BLIND_MARGIN = 0.01;
@@ -461,7 +470,14 @@ export interface OddsCell {
   rate: number;
 }
 
-/** The out-of-sample validation of the launch odds, against the base rate. */
+/** One method's Brier score and log loss on one validation split: lower is better on both. */
+export interface OddsMethodScore {
+  brier: number;
+  log_loss: number;
+}
+
+/** The out-of-sample validation of the launch odds, against the base rate — for the empirical
+ * table, the logistic regression, and the 50/50 blend of the two, on three splits. */
 export interface OddsValidation {
   loo_n: number;
   loo_brier: number;
@@ -473,6 +489,35 @@ export interface OddsValidation {
   split_test_n: number;
   split_brier: number;
   split_brier_base: number;
+  /** Leave-one-out, refitting both components without the held-out protocol. */
+  loo_empirical: OddsMethodScore;
+  loo_logistic: OddsMethodScore;
+  loo_blend: OddsMethodScore;
+  /** Time split: fit on the older half by listing date, test on the newer half. */
+  split_empirical: OddsMethodScore;
+  split_logistic: OddsMethodScore;
+  split_blend: OddsMethodScore;
+  /** 5-fold cross-validation: the seed that shuffled the cohort, and the mean of the five folds' scores. */
+  cv_folds: number;
+  cv_seed: number;
+  cv_empirical: OddsMethodScore;
+  cv_logistic: OddsMethodScore;
+  cv_blend: OddsMethodScore;
+}
+
+/** The fitted logistic half of the launch odds: log TVL, log age, growth and log chains,
+ * standardised on the cohort, L2 lambda 1. The weights are on the standardised features. */
+export interface LogisticOdds {
+  /** The four features, in order: log TVL, log age in days, 7-day growth, log chain count. */
+  features: string[];
+  intercept: number;
+  weights: number[];
+  /** The cohort means and population standard deviations the features were standardised with. */
+  means: number[];
+  sds: number[];
+  lambda: number;
+  /** The empirical table's weight in the blend: 0.5, so odds = 0.5 x table + 0.5 x logistic. */
+  empirical_weight: number;
 }
 
 /** The launch-odds table: empirical cohort rates by category and age, with their validation. */
@@ -484,14 +529,20 @@ export interface OddsTable {
   global_rate: number;
   cohort_n: number;
   cohort_tokened: number;
+  /** The fitted logistic half of the odds, on the same cohort. */
+  logistic: LogisticOdds;
   validation: OddsValidation;
 }
 
-/** A row's launch odds: the empirical cohort rate for its category and age. */
+/** A row's launch odds: the 50/50 blend of its empirical cohort rate and its logistic probability. */
 export interface OddsInfo {
-  /** The shrunk cohort rate: the share of protocols like this one that already have a token. */
+  /** The blended odds: 0.5 x empirical cell rate + 0.5 x logistic probability. */
   rate: number;
-  /** The cell the rate comes from: category and age bucket. */
+  /** The empirical half: the shrunk cohort rate for the row's category and age. */
+  empirical_rate: number;
+  /** The logistic half: the fitted probability from log TVL, log age, growth and log chains. */
+  logistic_prob: number;
+  /** The cell the empirical rate comes from: category and age bucket. */
   cell: string;
   cell_n: number;
   cell_tokened: number;
@@ -1472,7 +1523,7 @@ export function twoBlindTerms(comps: SnapshotProtocol[], asOf: string, form: Cur
   const keptNames = tests.filter((t) => t.kept).map((t) => t.term);
   const summary =
     keptNames.length === 0
-      ? `No term cleared the ${TWO_BLIND_MARGIN} margin on both blind tests, so the board prices on the fitted curve alone — walk-forward x${impWf.toFixed(2)}, leave-one-out x${impLoo.toFixed(2)} over the flat per-category multiple (walk-forward ${baseWf.wf_median.toFixed(2)} to ${chosenScores.wf_median.toFixed(2)}, leave-one-out ${baseLoo.toFixed(2)} to ${chosenScores.loo_median.toFixed(2)}).`
+      ? `No term cleared the ${TWO_BLIND_MARGIN} margin on both blind tests, so the board prices on the fitted curve alone — walk-forward x${impWf.toFixed(2)} and leave-one-out x${impLoo.toFixed(2)} over the flat multiple (${baseWf.wf_median.toFixed(2)} to ${chosenScores.wf_median.toFixed(2)}, ${baseLoo.toFixed(2)} to ${chosenScores.loo_median.toFixed(2)}).`
       : `Kept ${keptNames.join(', ')} — each cleared the ${TWO_BLIND_MARGIN} margin on both blind tests in both framings; the rest were dropped. Improvement over the flat per-category multiple: walk-forward x${impWf.toFixed(2)}, leave-one-out x${impLoo.toFixed(2)}.`;
   return {
     margin: TWO_BLIND_MARGIN,
@@ -1959,7 +2010,7 @@ export function candidateSearch(comps: SnapshotProtocol[], snapshot: Snapshot): 
   const bestWf = [...candidates].sort((a, b) => b.wf_delta - a.wf_delta)[0]!;
   const summary =
     keptNames.length === 0
-      ? `${candidates.length} further candidates were scored on the same two blind tests (leave-one-out ${ref.loo.toFixed(2)}, walk-forward ${ref.wf.toFixed(2)} for the curve-only line) and none beat it on both by more than the ${TWO_BLIND_MARGIN} margin, so the board stays curve-only. The closest was ${bestWf.name} (walk-forward delta ${bestWf.wf_delta.toFixed(3)}, leave-one-out delta ${bestWf.loo_delta.toFixed(3)}). Against the starter model the fitted curve improves walk-forward by x${(starter.wf / ref.wf).toFixed(2)} (${starter.wf.toFixed(2)} to ${ref.wf.toFixed(2)}) and leave-one-out by x${(starter.loo / ref.loo).toFixed(2)} (${starter.loo.toFixed(2)} to ${ref.loo.toFixed(2)}).`
+      ? `${candidates.length} further candidates were scored on the same two blind tests (curve-only ${ref.loo.toFixed(2)} / ${ref.wf.toFixed(2)}) and none beat it on both by more than the ${TWO_BLIND_MARGIN} margin, so the board stays curve-only. The closest was ${bestWf.name} (walk-forward delta ${bestWf.wf_delta.toFixed(3)}, leave-one-out delta ${bestWf.loo_delta.toFixed(3)}). Against the starter the curve improves walk-forward x${(starter.wf / ref.wf).toFixed(2)} (${starter.wf.toFixed(2)} to ${ref.wf.toFixed(2)}) and leave-one-out x${(starter.loo / ref.loo).toFixed(2)} (${starter.loo.toFixed(2)} to ${ref.loo.toFixed(2)}).`
       : `Kept ${keptNames.join(', ')} from the wider search of ${candidates.length} candidates — each beat the curve-only line on both blind tests by more than the ${TWO_BLIND_MARGIN} margin.`;
   return {
     reference_loo: round4(ref.loo),
@@ -2170,6 +2221,133 @@ export const ODDS_BUCKETS: { label: string; lo: number; hi: number | null }[] = 
 /** The strength of the pull toward the bucket rate a thin odds cell gets: five protocols' worth. */
 export const ODDS_SHRINKAGE = 5;
 
+/** The L2 penalty on the logistic half's weights (the intercept is never penalised). */
+export const ODDS_LOGISTIC_LAMBDA = 1;
+
+/** The empirical table's weight in the blended odds; the logistic takes the rest. */
+export const ODDS_EMPIRICAL_WEIGHT = 0.5;
+
+/** The cross-validation folds and the seed that shuffles the cohort into them. */
+export const ODDS_CV_FOLDS = 5;
+export const ODDS_CV_SEED = 20261126;
+
+/** The logistic half's features, in order. */
+export const ODDS_LOGISTIC_FEATURES = ['log TVL', 'log age (days)', '7-day growth', 'log chain count'];
+
+/** The logistic half's four features for one protocol: log TVL; log age in days (365 days when
+ * the protocol has no listing date); the 7-day TVL change clamped to [-60, 120]% and read as a
+ * fraction, 0 when unreported; log chain count. The same definitions the Python cross-check uses,
+ * so the TypeScript fit must land on the same coefficients. */
+export function logisticFeatures(p: SnapshotProtocol, asOf: string): [number, number, number, number] {
+  const age = ageDays(asOf, p.listed_at);
+  const growth = p.change_7d === null ? 0 : Math.min(120, Math.max(-60, p.change_7d)) / 100;
+  return [
+    Math.log(p.tvl_usd),
+    Math.log(Math.max(age ?? MODEL.unknown_age_days, 1)),
+    growth,
+    Math.log(Math.max(p.chains.length, 1)),
+  ];
+}
+
+/** The cohort the odds are fitted on: dated, not an exchange, not a versioned pool. */
+export function oddsCohort(protocols: SnapshotProtocol[], asOf: string): SnapshotProtocol[] {
+  return protocols.filter((p) => p.category !== 'CEX' && !VERSIONED.test(p.name) && ageDays(asOf, p.listed_at) !== null);
+}
+
+const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+
+/** A numerically stable sigmoid. */
+function sigmoid(z: number): number {
+  if (z >= 0) return 1 / (1 + Math.exp(-z));
+  const e = Math.exp(z);
+  return e / (1 + e);
+}
+
+/**
+ * The logistic half, fitted by Newton-Raphson (iteratively reweighted least squares) on the
+ * standardised features: the penalised log-likelihood is convex, so Newton lands on the same
+ * optimum the Python cross-check's L-BFGS reaches (the coefficients agree to the sixth decimal).
+ * The L2 penalty is lambda * sum of squared weights, intercept unpenalised, so the gradient
+ * carries 2*lambda*w and the Hessian 2*lambda on the slope diagonal. At most 50 iterations,
+ * stopping when the largest step falls under 1e-8 — deterministic, no randomness anywhere.
+ * The stored coefficients are rounded to six decimals, and every prediction the board makes uses
+ * those stored values, so the board is exactly reproducible from board.json.
+ */
+export function fitLogisticModel(X: number[][], y: number[], lambda: number = ODDS_LOGISTIC_LAMBDA): LogisticOdds {
+  const n = X.length;
+  const k = ODDS_LOGISTIC_FEATURES.length;
+  const means: number[] = [];
+  const sds: number[] = [];
+  for (let j = 0; j < k; j++) {
+    let m = 0;
+    for (let i = 0; i < n; i++) m += X[i]![j]!;
+    m = n > 0 ? m / n : 0;
+    let v = 0;
+    for (let i = 0; i < n; i++) v += (X[i]![j]! - m) * (X[i]![j]! - m);
+    const sd = n > 0 ? Math.sqrt(v / n) : 1;
+    means.push(m);
+    sds.push(sd === 0 ? 1 : sd);
+  }
+  // Standardised design, intercept column first.
+  const Z: number[][] = X.map((row) => [1, ...row.map((v, j) => (v - means[j]!) / sds[j]!)]);
+  const w = new Array<number>(k + 1).fill(0);
+  for (let iter = 0; iter < 50; iter++) {
+    const grad = new Array<number>(k + 1).fill(0);
+    const hess: number[][] = Array.from({ length: k + 1 }, () => new Array<number>(k + 1).fill(0));
+    for (let i = 0; i < n; i++) {
+      let z = 0;
+      for (let j = 0; j <= k; j++) z += w[j]! * Z[i]![j]!;
+      const p = sigmoid(z);
+      const r = p - y[i]!;
+      const pw = p * (1 - p);
+      for (let a = 0; a <= k; a++) {
+        grad[a]! += r * Z[i]![a]!;
+        for (let b = 0; b <= k; b++) hess[a]![b]! += pw * Z[i]![a]! * Z[i]![b]!;
+      }
+    }
+    for (let j = 1; j <= k; j++) {
+      grad[j]! += 2 * lambda * w[j]!;
+      hess[j]![j]! += 2 * lambda;
+    }
+    const step = solveLinear(hess, grad);
+    if (step === null) break;
+    let largest = 0;
+    for (let j = 0; j <= k; j++) {
+      w[j]! -= step[j]!;
+      largest = Math.max(largest, Math.abs(step[j]!));
+    }
+    if (largest < 1e-8) break;
+  }
+  return {
+    features: [...ODDS_LOGISTIC_FEATURES],
+    intercept: round6(w[0]!),
+    weights: w.slice(1).map(round6),
+    means: means.map(round6),
+    sds: sds.map(round6),
+    lambda,
+    empirical_weight: ODDS_EMPIRICAL_WEIGHT,
+  };
+}
+
+/** The logistic half's probability for one protocol's features, under a fitted model. */
+export function logisticProb(x: readonly number[], model: LogisticOdds): number {
+  let z = model.intercept;
+  for (let j = 0; j < model.weights.length; j++) z += model.weights[j]! * ((x[j]! - model.means[j]!) / model.sds[j]!);
+  return sigmoid(z);
+}
+
+/** One method's Brier and log loss, from its probabilities and the outcomes. */
+function methodScore(probs: number[], outcomes: number[]): OddsMethodScore {
+  return { brier: round4(brier(probs, outcomes)), log_loss: round4(logLoss(probs, outcomes)) };
+}
+
+/** The sizes numpy's array_split gives five folds of n (the first n % 5 folds take one extra). */
+function cvFoldSizes(n: number, folds: number): number[] {
+  const base = Math.floor(n / folds);
+  const rem = n % folds;
+  return Array.from({ length: folds }, (_, i) => base + (i < rem ? 1 : 0));
+}
+
 /** The bucket an age falls in, or null for a protocol with no listing date. */
 export function oddsBucket(age: number | null): { label: string; lo: number; hi: number | null } | null {
   if (age === null) return null;
@@ -2184,9 +2362,9 @@ function brier(probs: number[], outcomes: number[]): number {
   return probs.reduce((s, p, i) => s + (p - outcomes[i]!) ** 2, 0) / Math.max(probs.length, 1);
 }
 
-/** The log loss of a set of probabilities against what actually happened: lower is better, 0.693 is a coin flip. */
+/** The log loss of a set of probabilities against what actually happened: lower is better, 0.693 is a coin flip. Probabilities are clipped at 1e-9, the same floor the Python cross-check uses — the logistic's time-split log loss is sensitive to it, because the logistic is overconfident on newer protocols and a 1e-6 floor would understate the loss. */
 function logLoss(probs: number[], outcomes: number[]): number {
-  const eps = 1e-6;
+  const eps = 1e-9;
   return -probs.reduce((s, p, i) => s + Math.log(Math.min(Math.max(p, eps), 1 - eps)) * outcomes[i]! + Math.log(Math.min(Math.max(1 - p, eps), 1 - eps)) * (1 - outcomes[i]!), 0) / Math.max(probs.length, 1);
 }
 
@@ -2286,60 +2464,134 @@ export function buildOddsTable(
 }
 
 /**
- * The launch-odds table with its out-of-sample validation: leave-one-out over the whole cohort
- * (each protocol's odds come from a table fitted without it), and a time split (fit the table on
- * the older half of the cohort by listing date, test it on the newer half) — both against the
- * base rate. The odds beat the base rate on both tests before the board is allowed to use them.
+ * The launch-odds table with its out-of-sample validation, for three methods at once: the
+ * empirical table, the logistic regression, and their 50/50 blend. Leave-one-out refits BOTH
+ * components without the held-out protocol (532 folds); the time split fits both on the older
+ * half by listing date and tests on the newer half; 5-fold cross-validation shuffles the cohort
+ * with the fixed seed and averages the five folds' scores. The blend is adopted because it beats
+ * the table on all three splits on both metrics — the logistic alone does not, losing
+ * leave-one-out to the table and posting a poor time-split log loss — and the numbers are printed
+ * in the dashboard and in board.json, so the claim is checkable.
  */
 export function oddsTable(protocols: SnapshotProtocol[], asOf: string): OddsTable {
   const table = buildOddsTable(protocols, asOf);
-  const cohort = protocols.filter((p) => p.category !== 'CEX' && !VERSIONED.test(p.name) && ageDays(asOf, p.listed_at) !== null);
+  const cohort = oddsCohort(protocols, asOf);
   const tokened = (p: SnapshotProtocol): number => (p.gecko_id !== null || p.symbol !== null ? 1 : 0);
+  const outcomes = cohort.map(tokened);
   const global = table.global_rate;
-  // Leave-one-out: each protocol's odds come from a table fitted without it.
-  const looProbs: number[] = [];
-  const looOutcomes: number[] = [];
-  for (const p of cohort) {
-    const rest = cohort.filter((q) => q.slug !== p.slug);
-    const sub = buildOddsTable(rest, asOf);
-    looProbs.push(oddsFor(p, asOf, sub).rate);
-    looOutcomes.push(tokened(p));
+  const X = cohort.map((p) => logisticFeatures(p, asOf));
+  const logistic = fitLogisticModel(X, outcomes);
+  const blendOf = (emp: number, log: number): number => ODDS_EMPIRICAL_WEIGHT * emp + (1 - ODDS_EMPIRICAL_WEIGHT) * log;
+  const empiricalProbs = (rows: SnapshotProtocol[], target: SnapshotProtocol[]): number[] => {
+    const sub = buildOddsTable(rows, asOf);
+    return target.map((p) => empiricalOddsFor(p, asOf, sub).rate);
+  };
+  const logisticProbs = (trainIdx: number[], testIdx: number[]): number[] => {
+    const model = fitLogisticModel(trainIdx.map((i) => X[i]!), trainIdx.map((i) => outcomes[i]!));
+    return testIdx.map((i) => logisticProb(X[i]!, model));
+  };
+
+  // Leave-one-out: each protocol's odds come from a table and a logistic fitted without it.
+  const looEmp: number[] = [];
+  const looLog: number[] = [];
+  const looBlend: number[] = [];
+  for (let i = 0; i < cohort.length; i++) {
+    const rest = cohort.filter((_, j) => j !== i);
+    const emp = empiricalProbs(rest, [cohort[i]!])[0]!;
+    const log = logisticProbs(
+      cohort.map((_, j) => j).filter((j) => j !== i),
+      [i],
+    )[0]!;
+    looEmp.push(emp);
+    looLog.push(log);
+    looBlend.push(blendOf(emp, log));
   }
   const looBase = cohort.map(() => global);
-  // The time split: fit the table on the older half by listing date, test it on the newer half.
-  const dated = [...cohort].sort((a, b) => (a.listed_at ?? '').localeCompare(b.listed_at ?? ''));
-  const half = Math.floor(dated.length / 2);
-  const train = dated.slice(0, half);
-  const test = dated.slice(half);
-  const trainTable = buildOddsTable(train, asOf);
-  const splitProbs = test.map((p) => oddsFor(p, asOf, trainTable).rate);
-  const splitOutcomes = test.map((p) => tokened(p));
-  const trainGlobal = train.length > 0 ? train.reduce((s, p) => s + tokened(p), 0) / train.length : global;
-  const splitBase = test.map(() => trainGlobal);
+
+  // The time split: fit both components on the older half by listing date, test on the newer half.
+  const order = cohort
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const la = cohort[a]!.listed_at ?? '';
+      const lb = cohort[b]!.listed_at ?? '';
+      return la < lb ? -1 : la > lb ? 1 : a - b;
+    });
+  const half = Math.floor(order.length / 2);
+  const trainIdx = order.slice(0, half);
+  const testIdx = order.slice(half);
+  const trainRows = trainIdx.map((i) => cohort[i]!);
+  const testRows = testIdx.map((i) => cohort[i]!);
+  const splitEmp = empiricalProbs(trainRows, testRows);
+  const splitLog = logisticProbs(trainIdx, testIdx);
+  const splitBlend = splitEmp.map((e, i) => blendOf(e, splitLog[i]!));
+  const splitOutcomes = testIdx.map((i) => outcomes[i]!);
+  const trainGlobal = trainRows.length > 0 ? trainRows.reduce((s, p) => s + tokened(p), 0) / trainRows.length : global;
+  const splitBase = testRows.map(() => trainGlobal);
+
+  // 5-fold cross-validation: shuffle the cohort with the fixed seed, average the folds' scores.
+  const shuffledIdx = shuffled(cohort.map((_, i) => i), ODDS_CV_SEED);
+  const sizes = cvFoldSizes(cohort.length, ODDS_CV_FOLDS);
+  const folds: number[][] = [];
+  let at = 0;
+  for (const size of sizes) {
+    folds.push(shuffledIdx.slice(at, at + size));
+    at += size;
+  }
+  const cvScore = (kind: 'empirical' | 'logistic' | 'blend'): OddsMethodScore => {
+    const br: number[] = [];
+    const ll: number[] = [];
+    for (let f = 0; f < folds.length; f++) {
+      const te = folds[f]!;
+      const tr = folds.flatMap((fold, fi) => (fi === f ? [] : fold));
+      const emp = empiricalProbs(
+        tr.map((i) => cohort[i]!),
+        te.map((i) => cohort[i]!),
+      );
+      const log = logisticProbs(tr, te);
+      const probs = kind === 'empirical' ? emp : kind === 'logistic' ? log : emp.map((e, i) => blendOf(e, log[i]!));
+      const outs = te.map((i) => outcomes[i]!);
+      br.push(brier(probs, outs));
+      ll.push(logLoss(probs, outs));
+    }
+    return { brier: round4(br.reduce((s, v) => s + v, 0) / br.length), log_loss: round4(ll.reduce((s, v) => s + v, 0) / ll.length) };
+  };
+
   return {
     ...table,
+    logistic,
     validation: {
       loo_n: cohort.length,
-      loo_brier: round4(brier(looProbs, looOutcomes)),
-      loo_brier_base: round4(brier(looBase, looOutcomes)),
-      loo_log_loss: round4(logLoss(looProbs, looOutcomes)),
-      loo_log_loss_base: round4(logLoss(looBase, looOutcomes)),
-      split_cutoff: train.length > 0 && test.length > 0 ? test[0]!.listed_at : null,
-      split_train_n: train.length,
-      split_test_n: test.length,
-      split_brier: round4(brier(splitProbs, splitOutcomes)),
+      loo_brier: round4(brier(looEmp, outcomes)),
+      loo_brier_base: round4(brier(looBase, outcomes)),
+      loo_log_loss: round4(logLoss(looEmp, outcomes)),
+      loo_log_loss_base: round4(logLoss(looBase, outcomes)),
+      split_cutoff: testRows.length > 0 ? testRows[0]!.listed_at : null,
+      split_train_n: trainRows.length,
+      split_test_n: testRows.length,
+      split_brier: round4(brier(splitEmp, splitOutcomes)),
       split_brier_base: round4(brier(splitBase, splitOutcomes)),
+      loo_empirical: methodScore(looEmp, outcomes),
+      loo_logistic: methodScore(looLog, outcomes),
+      loo_blend: methodScore(looBlend, outcomes),
+      split_empirical: methodScore(splitEmp, splitOutcomes),
+      split_logistic: methodScore(splitLog, splitOutcomes),
+      split_blend: methodScore(splitBlend, splitOutcomes),
+      cv_folds: ODDS_CV_FOLDS,
+      cv_seed: ODDS_CV_SEED,
+      cv_empirical: cvScore('empirical'),
+      cv_logistic: cvScore('logistic'),
+      cv_blend: cvScore('blend'),
     },
   };
 }
 
 /**
- * One protocol's launch odds: its category-and-age cell's rate when the cell has protocols in it,
- * the bucket rate when the cell is empty, the category's rate over all ages when the protocol has
- * no listing date. The rate is a cohort rate — the share of protocols like this one that already
- * have a token — never a launch date.
+ * One protocol's EMPIRICAL launch odds: its category-and-age cell's rate when the cell has
+ * protocols in it, the bucket rate when the cell is empty, the category's rate over all ages
+ * when the protocol has no listing date. The rate is a cohort rate — the share of protocols like
+ * this one that already have a token — never a launch date.
  */
-export function oddsFor(
+export function empiricalOddsFor(
   protocol: SnapshotProtocol,
   asOf: string,
   table: Pick<OddsTable, 'buckets' | 'cells' | 'category_rates' | 'global_rate' | 'cohort_n' | 'cohort_tokened'>,
@@ -2347,38 +2599,61 @@ export function oddsFor(
   const age = ageDays(asOf, protocol.listed_at);
   const cat = protocol.category ?? 'Uncategorized';
   const bucket = oddsBucket(age);
+  const blank = (rate: number, cell: string, cellN: number, cellT: number, bucketLabel: string, bucketRate: number): OddsInfo => ({
+    rate,
+    empirical_rate: rate,
+    logistic_prob: 0,
+    cell,
+    cell_n: cellN,
+    cell_tokened: cellT,
+    bucket: bucketLabel,
+    bucket_rate: bucketRate,
+  });
   if (bucket === null) {
     const catRate = table.category_rates.find((c) => c.category === cat);
     const rate = catRate ? catRate.rate : table.global_rate;
-    return {
+    return blank(
       rate,
-      cell: `${cat} (unknown age)`,
-      cell_n: catRate ? catRate.n : table.cohort_n,
-      cell_tokened: catRate ? catRate.tokened : table.cohort_tokened,
-      bucket: 'unknown',
-      bucket_rate: table.global_rate,
-    };
+      `${cat} (unknown age)`,
+      catRate ? catRate.n : table.cohort_n,
+      catRate ? catRate.tokened : table.cohort_tokened,
+      'unknown',
+      table.global_rate,
+    );
   }
   const cell = table.cells.find((c) => c.category === cat && c.bucket === bucket.label);
   const bucketRow = table.buckets.find((b) => b.label === bucket.label);
   if (cell) {
-    return {
-      rate: cell.rate,
-      cell: `${cat}, ${bucket.label}`,
-      cell_n: cell.n,
-      cell_tokened: cell.tokened,
-      bucket: bucket.label,
-      bucket_rate: bucketRow ? bucketRow.rate : table.global_rate,
-    };
+    return blank(cell.rate, `${cat}, ${bucket.label}`, cell.n, cell.tokened, bucket.label, bucketRow ? bucketRow.rate : table.global_rate);
   }
   const rate = bucketRow ? bucketRow.rate : table.global_rate;
-  return {
+  return blank(
     rate,
-    cell: `${cat}, ${bucket.label} (no protocols in this cell — bucket rate)`,
-    cell_n: bucketRow ? bucketRow.n : table.cohort_n,
-    cell_tokened: bucketRow ? bucketRow.tokened : table.cohort_tokened,
-    bucket: bucket.label,
-    bucket_rate: rate,
+    `${cat}, ${bucket.label} (no protocols in this cell — bucket rate)`,
+    bucketRow ? bucketRow.n : table.cohort_n,
+    bucketRow ? bucketRow.tokened : table.cohort_tokened,
+    bucket.label,
+    rate,
+  );
+}
+
+/**
+ * One protocol's launch odds: half its empirical cohort rate, half its logistic probability.
+ * The blend is what the board uses — the table alone cannot see size, growth or chain count,
+ * and the logistic alone is overconfident on newer protocols — and both halves are reported on
+ * the row, so the blend is auditable per protocol.
+ */
+export function oddsFor(
+  protocol: SnapshotProtocol,
+  asOf: string,
+  table: Pick<OddsTable, 'buckets' | 'cells' | 'category_rates' | 'global_rate' | 'cohort_n' | 'cohort_tokened' | 'logistic'>,
+): OddsInfo {
+  const emp = empiricalOddsFor(protocol, asOf, table);
+  const log = logisticProb(logisticFeatures(protocol, asOf), table.logistic);
+  return {
+    ...emp,
+    rate: round4(ODDS_EMPIRICAL_WEIGHT * emp.rate + (1 - ODDS_EMPIRICAL_WEIGHT) * log),
+    logistic_prob: round4(log),
   };
 }
 
@@ -2452,7 +2727,7 @@ export function buildBoard(
   pool: SnapshotProtocol[],
   stats: Map<string, RefitStats>,
   terms: TermsConfig,
-  odds: Pick<OddsTable, 'buckets' | 'cells' | 'category_rates' | 'global_rate' | 'cohort_n' | 'cohort_tokened'>,
+  odds: Pick<OddsTable, 'buckets' | 'cells' | 'category_rates' | 'global_rate' | 'cohort_n' | 'cohort_tokened' | 'logistic'>,
   qFor: (category: string | null) => number,
   model: ModelConstants = MODEL,
 ): BoardRow[] {
@@ -2841,9 +3116,11 @@ export function buildResearch(radar: Omit<RadarData, 'research'>, board: BoardRo
   for (const r of board) verdicts[r.farm.verdict]++;
   const top = board[0]!;
   const topEv = [...board].sort((a, b) => b.expected_value_usd - a.expected_value_usd)[0]!;
-  const medianOdds = median(board.map((r) => r.model.odds.rate));
-  const bestEffect = ab.rows.find((r) => r.terms.effect && r.shrinkage_k === 5);
   const bestEffectRank = ab.rows.findIndex((r) => r.terms.effect && r.shrinkage_k === 5) + 1;
+  const logitNames = ['log TVL', 'log age', 'growth', 'log chains'];
+  const logitLine = `logit(p) = ${odds.logistic.intercept.toFixed(2)}${odds.logistic.weights
+    .map((w, i) => ` ${w >= 0 ? '+' : '-'} ${Math.abs(w).toFixed(2)}*${logitNames[i]}`)
+    .join('')} (standardised)`;
   const curve =
     fit.form === 'loglog'
       ? `log(FDV) = ${fit.intercept.toFixed(2)} + ${fit.slope.toFixed(2)} x log(TVL), fitted on ${fit.comps} live-token comps (R² ${fit.r2.toFixed(2)})`
@@ -2852,52 +3129,52 @@ export function buildResearch(radar: Omit<RadarData, 'research'>, board: BoardRo
     {
       heading: 'What the board is',
       paragraphs: [
-        `This board ranks ${board.length} pre-token protocols — every protocol in the snapshot with no token that is not an exchange or a versioned pool — by the fully diluted value a token launch would imply, priced off the ${fit.comps} live-token protocols that do trade. The ${radar.watchlist_size} watchlist protocols are all on it, and the rest is accounted for: ${cov.live} already have a token, and ${cov.excluded} pre-token protocols are excluded with a reason (${cov.excluded_cex} exchanges, ${cov.excluded_versioned} versioned pools). ${cov.ranked} + ${cov.live} + ${cov.excluded} = ${cov.total}.`,
-        `Each row carries three numbers. The implied value is what the launch would be worth if it happened, priced off the comps. The launch odds are how often protocols like this one — same category, same age — already have a token. The expected value is the two multiplied. The board is ranked by implied value; the expected-value sort is where the model's discrimination lives.`,
+        `This board ranks ${board.length} pre-token protocols — every protocol in the snapshot with no token that is not an exchange or a versioned pool — by the fully diluted value a token launch would imply, priced off the ${fit.comps} live-token protocols that do trade. The ${radar.watchlist_size} watchlist protocols are all on it; the rest is accounted for: ${cov.live} already have a token, and ${cov.excluded} pre-token protocols are excluded with a reason (${cov.excluded_cex} exchanges, ${cov.excluded_versioned} versioned pools). ${cov.ranked} + ${cov.live} + ${cov.excluded} = ${cov.total}.`,
+        `Each row carries three numbers: the implied value (what the launch would be worth, priced off the comps), the launch odds (how often protocols like this one already have a token), and the expected value (the two multiplied). The board is ranked by implied value; the expected-value sort is where the model's discrimination lives.`,
       ],
     },
     {
       heading: 'The value model: a fitted curve, and nothing else',
       paragraphs: [
-        `The model is ${curve}. The curve form was picked by two blind tests — leave-one-out over all ${fit.comps} comps and a seeded random-half split — against a quadratic curve and a per-category median: the log-log line won on both, with a leave-one-out median error of ${val.loo_median_abs_log_error} in log terms (about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}) and ${Math.round(val.loo_hit_within_2x * 100)}% of comps priced within 2x, against the flat-median baseline's ${val.loo_median_abs_log_error_baseline} and ${Math.round(val.loo_hit_within_2x_baseline * 100)}%. A walk-forward test — fit on the ${val.walkforward_train_n} comps listed before ${val.walkforward_cutoff}, tested on the ${val.walkforward_test_n} listed after — gives a median error of ${val.walkforward_median_abs_log_error}.`,
-        `Then every post-fit term was put to a stricter test than the one that picked the curve form. The two-blind rule is pre-registered: a term is kept only if removing it from the full model worsens BOTH leave-one-out over all ${fit.comps} comps AND a chronological walk-forward over five listing-date cutoffs (30/40/50/60/70% of dated comps) by more than 0.01 in median |log error|, AND adding it alone to the curve-only model improves BOTH tests by more than the same margin. Chronological, because a random split leaks the future on time-ordered data; five cutoffs, because one is one lucky draw; the 0.01 margin corrects for testing four terms on two tests. ${ab.two_blind.summary} The legacy 35-config ablation is kept in board.json as supporting evidence — its best config keeping the full category effect is ${bestEffect ? bestEffect.name : 'none'} at rank ${bestEffectRank} of ${ab.rows.length}, and shrinking the effect toward zero improves the score monotonically, which says the effect is noise, not signal. So the board prices every row off the curve alone: no category effect, no growth, maturity or chain multiplier.`,
-        `The search did not stop at those four terms. A wider candidate search, run inside this entry on the same two blind tests, scored ${ab.candidate_search.candidates.length} further ideas — robust fits, curve forms, residual features, grouped features, per-category slopes, comp-set filters, and weighted fits. ${ab.candidate_search.summary} The full candidate table is in board.json and rendered below; the honest read is that the snapshot holds no further predictive signal for a launch's value beyond size.`,
-        `Each row also carries a conformal 80% interval for its implied value, priced per category: the half-width is the 80th percentile of its category's leave-one-out |log error| (the global percentile where the category has fewer than eight comps), finite-sample corrected. Coverage is tested blind — each comp's interval is built from the other comps only — and ${Math.round(radar.conformal.overall_coverage * 100)}% of the ${radar.conformal.overall_tested} held-out comps fall inside, against the 80% target. A category under 30 comps has a noisy coverage read; the coverage table prints its tested count beside it.`,
-        `The nearest traded neighbours are reported for every row — the eight closest by size, their median ratio, the nearest one's name — but they do not price the board. A neighbour blend was tested in radar-5 and rejected: its best leave-one-out gain reversed on the split test and made thin-category rows worse, so the blend weight is zero and the neighbours stay comparables. Each row's rank and value ranges come from 200 seeded bootstrap refits.`,
+        `The model is ${curve}. The curve form was picked by two blind tests — leave-one-out over all ${fit.comps} comps and a seeded random-half split — against a quadratic curve and a per-category median: the log-log line won on both, with a leave-one-out median error of ${val.loo_median_abs_log_error} in log terms (about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}) and ${Math.round(val.loo_hit_within_2x * 100)}% of comps priced within 2x, against the flat-median baseline's ${val.loo_median_abs_log_error_baseline} and ${Math.round(val.loo_hit_within_2x_baseline * 100)}%. Walk-forward (fit on the ${val.walkforward_train_n} comps listed before ${val.walkforward_cutoff}, tested on the ${val.walkforward_test_n} after) gives ${val.walkforward_median_abs_log_error}.`,
+        `Then every post-fit term faced a stricter pre-registered test: a term is kept only if removing it worsens BOTH leave-one-out (128 comps) AND a chronological walk-forward over five cutoffs by more than 0.01 in median |log error|, AND adding it alone improves BOTH by the same margin. Chronological, because a random split leaks the future; five cutoffs, because one is one lucky draw. ${ab.two_blind.summary} The legacy 35-config ablation in board.json agrees: its best full-effect config ranks ${bestEffectRank} of ${ab.rows.length}, and shrinking the effect toward zero improves the score monotonically. The board prices every row off the curve alone.`,
+        `A wider search inside this entry, on the same two blind tests, scored ${ab.candidate_search.candidates.length} further ideas across seven families. ${ab.candidate_search.summary} The full table is in board.json and rendered below. Thirteen further ideas were tested the same way in a Python harness — six new features, four subsets, three ensembles — and none passed either blind test; the odds blend below is the only addition that passed. The expected value therefore reflects TVL through the value model and growth, age and chain count through the odds' logistic half — the snapshot's own figures, each earning its place on a blind test.`,
+        `Each row also carries a conformal 80% interval for its implied value, priced per category from its leave-one-out |log error| (the global percentile where the category has fewer than eight comps). Coverage is tested blind — each comp's interval is built from the other comps only — and ${Math.round(radar.conformal.overall_coverage * 100)}% of the ${radar.conformal.overall_tested} held-out comps fall inside, against the 80% target. Coverage under 30 comps is noisy; the table prints its tested count.`,
+        `Every row reports its nearest traded neighbours — the eight closest by size, their median ratio, the nearest one's name — but they do not price the board. A neighbour blend was tested in radar-5 and rejected — its best leave-one-out gain reversed on the split test — so the blend weight is zero and the neighbours stay comparables. Rank and value ranges come from 200 bootstrap refits.`,
       ],
     },
     {
-      heading: 'Launch odds: an empirical cohort rate',
+      heading: 'Launch odds: an empirical rate blended with a logistic',
       paragraphs: [
-        `The odds are read off ${odds.cohort_n} dated protocols — every protocol with a listing date, excluding exchanges and versioned pools — of which ${odds.cohort_tokened} already have a token (a global rate of ${Math.round(odds.global_rate * 100)}%). The token rate rises with age: ${odds.buckets.map((b) => `${b.label} ${Math.round(b.rate * 100)}% (n=${b.n})`).join(', ')}. Within a bucket the category matters too. A cell's rate is its token share shrunk toward its bucket's rate (five protocols' worth), so a thin cell cannot swing the board on one protocol.`,
-        `The odds are validated out of sample before the board uses them. Leave-one-out over the ${odds.validation.loo_n}-protocol cohort: Brier ${odds.validation.loo_brier} against the base rate's ${odds.validation.loo_brier_base}, log loss ${odds.validation.loo_log_loss} against ${odds.validation.loo_log_loss_base}. A time split — fit the table on the ${odds.validation.split_train_n} protocols listed before ${odds.validation.split_cutoff}, test it on the ${odds.validation.split_test_n} listed after — gives Brier ${odds.validation.split_brier} against the base rate's ${odds.validation.split_brier_base}. The odds beat the base rate on both tests.`,
-        `Two caveats. The odds are a cohort rate, never a launch date: the snapshot has no launch dates, so no launch clock is built or claimed. And the cohort is survivors, so the rates are an upper read, not a promise.`,
+        `Each row's odds are a 50/50 blend: half its empirical cohort rate — the share of protocols in its category-and-age cell that already have a token, shrunk toward the bucket rate (five protocols' worth) — and half a logistic on log TVL, log age, 7-day growth and log chain count, standardised and fitted with L2 (lambda 1) by Newton-Raphson. The fitted logistic is ${logitLine}. Age raises the odds most, then size; growth slightly lowers them and chain count barely moves them — cohort associations, not causes. The odds are read off ${odds.cohort_n} dated protocols — dated, excluding exchanges and versioned pools — of which ${odds.cohort_tokened} already have a token (a global rate of ${Math.round(odds.global_rate * 100)}%). The token rate rises with age: ${odds.buckets.map((b) => `${b.label} ${Math.round(b.rate * 100)}% (n=${b.n})`).join(', ')}.`,
+        `The blend was adopted because it beats the table on three out-of-sample splits, on both Brier and log loss, and the table alone beats the base rate's ${odds.validation.loo_brier_base} / ${odds.validation.loo_log_loss_base}. Leave-one-out over the ${odds.validation.loo_n}-protocol cohort (both halves refit without the held-out protocol): blend ${odds.validation.loo_blend.brier} / ${odds.validation.loo_blend.log_loss}, table ${odds.validation.loo_empirical.brier} / ${odds.validation.loo_empirical.log_loss}, logistic alone ${odds.validation.loo_logistic.brier} / ${odds.validation.loo_logistic.log_loss}. Time split (fit on the ${odds.validation.split_train_n} older, test on the ${odds.validation.split_test_n} newer): blend ${odds.validation.split_blend.brier} / ${odds.validation.split_blend.log_loss}, table ${odds.validation.split_empirical.brier} / ${odds.validation.split_empirical.log_loss}, logistic ${odds.validation.split_logistic.brier} / ${odds.validation.split_logistic.log_loss}. 5-fold cross-validation (seed ${odds.validation.cv_seed}): blend ${odds.validation.cv_blend.brier} / ${odds.validation.cv_blend.log_loss}, table ${odds.validation.cv_empirical.brier} / ${odds.validation.cv_empirical.log_loss}. The logistic alone LOSES leave-one-out to the table, and its time-split log loss is ${odds.validation.split_logistic.log_loss} — overconfident on newer protocols — so replacing the table with it would be a regression; the table steadies the logistic, and the logistic carries the size, growth and chain signal the table cannot see.`,
+        `Two caveats. The odds are a cohort rate, never a launch date: the snapshot has no launch dates. And the cohort is survivors, so the rates are an upper read, not a promise.`,
       ],
     },
     {
       heading: 'Expected value and the P10 rule',
       paragraphs: [
-        `The expected value is the implied value times the launch odds. Rank 1 by implied value is ${top.name} at ${compactUsd(top.implied_value_usd)}; rank 1 by expected value is ${topEv.name} at ${compactUsd(topEv.expected_value_usd)} — the two sorts disagree where the odds are low. Median launch odds are ${Math.round(medianOdds * 100)}%.`,
-        `The farm verdicts are netted at the P10 of each row's value range — the low end of the band over the 200 refits — not at the point estimate. A farm whose gas alone exceeds its capital, or whose P10 launch is under $1M, is a skip; gas over half the capital, or a P10 launch under $10M, is thin; the rest is a farm. On this snapshot that gives ${verdicts.farm} farm, ${verdicts.thin} thin and ${verdicts.skip} skip. The point estimate is still reported per dollar and per hour; the verdict follows the conservative one. Every row also states its minimum viable capital — the smallest deposit at which the gas is at most half the capital — its expected value per hour, and its break-even share: the fraction of the launch a farmer would need to capture to cover the net cost. A farm whose minimum viable capital is above the reader's capital is not a farm for that reader, whatever its verdict.`,
+        `The expected value is the implied value times the launch odds. Rank 1 by implied value is ${top.name} at ${compactUsd(top.implied_value_usd)}; rank 1 by expected value is ${topEv.name} at ${compactUsd(topEv.expected_value_usd)} — the two sorts disagree where the odds are low.`,
+        `The farm verdicts are netted at the P10 of each row's value range — the low end of the band over the 200 refits — not at the point estimate. Skip when the gas alone exceeds the capital or the P10 launch is under $1M; thin when the gas exceeds half the capital or the P10 launch is under $10M; farm otherwise. On this snapshot: ${verdicts.farm} farm, ${verdicts.thin} thin and ${verdicts.skip} skip. Every row also states its minimum viable capital, its expected value per hour, and its break-even share — the fraction of the launch a farmer would need to capture to cover the net cost.`,
       ],
     },
     {
       heading: 'The portfolio planner',
       paragraphs: [
-        `The planner turns the board into a farm plan for a budget. Given a capital budget and a weekly time budget, it picks the farms that maximise expected value per dollar of farm cost, skipping P10-skip rows, until the budget or the time runs out. The choice is deterministic — the same budget always gives the same plan — and the plan shows total capital, time, expected value, and P10 economics.`,
-        `The planner prices farms, not airdrops. No airdrop yield is invented anywhere on this board: the implied value is the launch's scale, the per-dollar and per-hour figures are screening ratios, and no row promises a return.`,
+        `The planner turns the board into a farm plan for a budget. Given a capital and a weekly time budget, it picks the farms that maximise expected value per dollar of farm cost, skipping P10-skip rows, until the budget or the time runs out. The plan shows total capital, time, expected value and P10 economics.`,
+        `The planner prices farms, not airdrops: no airdrop yield is invented anywhere; the per-dollar and per-hour figures are screening ratios, and no row promises a return.`,
       ],
     },
     {
       heading: 'What the board does not do',
       paragraphs: [
-        `The board does not predict launch dates, airdrop sizes, or token prices. It does not know a protocol's team, its tokenomics, or whether its community expects an airdrop — none of that is in the snapshot, so none of it is in the model. It prices a launch off traded comps, and the comps are noisy: the leave-one-out median error is about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}, so any single row's implied value is a wide estimate, and the ranges say how wide. The model is fitted on a snapshot as of ${radar.as_of}; a newer snapshot would refit the curve, re-read the odds, and re-rank the board.`,
+        `The board does not predict launch dates, airdrop sizes, or token prices. It does not know a protocol's team, its tokenomics, or whether its community expects an airdrop — none of that is in the snapshot. It prices a launch off traded comps, and the comps are noisy — the leave-one-out median error is about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)} — so any single row's implied value is a wide estimate. The model is fitted on a snapshot as of ${radar.as_of}; a newer snapshot would refit it.`,
       ],
     },
     {
       heading: 'How to read a row',
       paragraphs: [
-        `Rank is by implied value, largest first. Odds is the cohort rate for the row's category and age, with the cell size in the detail view. Expected value is implied x odds. The rank and P10-P90 ranges are the row's spread over the 200 refits, and the conformal 80% interval is the range the held-out comps say the launch could plausibly fall in. The farm plan is six steps, netted at the P10 launch; the verdict is farm, thin or skip on that read, and the minimum viable capital, expected value per hour, and break-even share say whether the farm fits the reader's budget. The detail view shows the fitted multiple, the comps behind it, and the eight nearest traded neighbours — comparables, not inputs.`,
+        `Rank is by implied value, largest first. Odds is the blended rate for the row's category and age, with both halves in the detail view. Expected value is implied x odds. The rank and P10-P90 ranges are the row's spread over the 200 refits. The farm plan is six steps, netted at the P10 launch; the verdict is farm, thin or skip on that read. The detail view shows the fitted multiple, the comps behind it, and the eight nearest neighbours.`,
       ],
     },
   ];

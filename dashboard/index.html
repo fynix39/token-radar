@@ -69,7 +69,7 @@
 </main>
 
 <section class="movers" id="movers">
-  <h2>Movers — the fastest growers on the board</h2>
+  <h2>Movers</h2>
   <p id="movers-text"></p>
   <table id="movers-table">
     <thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">7d</th><th class="num">TVL</th><th class="num">Implied value</th></tr></thead>
@@ -78,38 +78,38 @@
 </section>
 
 <section class="model" id="model">
-  <h2>How the value is figured — a fitted curve, tested out of sample</h2>
+  <h2>How the value is figured</h2>
   <p id="model-text"></p>
   <h3>Validation</h3>
   <dl class="valid" id="valid-rows"></dl>
   <p id="valid-note"></p>
-  <h3>Curve form — picked by two blind tests</h3>
+  <h3>Curve form</h3>
   <p id="forms-text"></p>
   <table id="forms">
     <thead><tr><th>Form</th><th class="num">Leave-one-out</th><th class="num">Split test</th><th class="num">Combined</th><th class="num">Within 2× (LOO)</th></tr></thead>
     <tbody id="form-rows"></tbody>
   </table>
-  <h3>Leave-one-out by category</h3>
+  <h3>LOO by category</h3>
   <p id="catloo-text"></p>
   <table id="catloo">
     <thead><tr><th>Category</th><th class="num">Comps</th><th class="num">Median |log error|</th><th class="num">Within 2×</th></tr></thead>
     <tbody id="catloo-rows"></tbody>
   </table>
-  <h3>Ablation — which terms the blind test kept</h3>
+  <h3>Ablation</h3>
   <p id="ablation-text"></p>
   <table id="ablation">
     <thead><tr><th>Config</th><th class="num">Leave-one-out</th><th class="num">Split test</th><th class="num">Combined</th><th class="num">Within 2× (LOO)</th></tr></thead>
     <tbody id="ablation-rows"></tbody>
   </table>
   <p id="ablation-note"></p>
-  <h3 id="twoblind-h">Two-blind term test — the test that decides the board</h3>
+  <h3 id="twoblind-h">Two-blind term test</h3>
   <p id="twoblind-text"></p>
   <table id="twoblind">
     <thead><tr><th>Term</th><th class="num">Removal Δ, LOO</th><th class="num">Removal Δ, walk-forward</th><th class="num">Addition Δ, LOO</th><th class="num">Addition Δ, walk-forward</th><th>Verdict</th></tr></thead>
     <tbody id="twoblind-rows"></tbody>
   </table>
   <p id="twoblind-note"></p>
-  <h3 id="candidates-h">Wider candidate search — every further idea, same two tests</h3>
+  <h3 id="candidates-h">Wider candidate search</h3>
   <p id="candidates-text"></p>
   <table id="candidates">
     <thead><tr><th>Candidate</th><th>Family</th><th class="num">Leave-one-out</th><th class="num">Walk-forward</th><th class="num">Δ LOO</th><th class="num">Δ walk-forward</th><th>Verdict</th></tr></thead>
@@ -128,24 +128,29 @@
 <section class="odds" id="odds">
   <h2>Launch odds</h2>
   <p id="odds-text"></p>
-  <h3>Token rate by age</h3>
+  <p id="odds-blend-text"></p>
+  <h3>Blend</h3>
+  <dl class="valid" id="odds-logit-rows"></dl>
+  <table id="odds-blend">
+    <thead><tr><th>Method</th><th class="num">LOO Brier</th><th class="num">LOO log loss</th><th class="num">Split Brier</th><th class="num">Split log loss</th><th class="num">CV Brier</th><th class="num">CV log loss</th></tr></thead>
+    <tbody id="odds-blend-rows"></tbody>
+  </table>
+  <h3>Rate by age</h3>
   <table id="odds-buckets">
     <thead><tr><th>Age</th><th class="num">Protocols</th><th class="num">Tokened</th><th class="num">Rate</th></tr></thead>
     <tbody id="odds-bucket-rows"></tbody>
   </table>
-  <h3>Token rate by category and age</h3>
+  <h3>Rate by category and age</h3>
   <p id="odds-matrix-text"></p>
   <table id="odds-matrix">
     <thead id="odds-matrix-head"></thead>
     <tbody id="odds-matrix-rows"></tbody>
   </table>
-  <h3>Validation — the odds, tested out of sample</h3>
-  <dl class="valid" id="odds-valid-rows"></dl>
   <p id="odds-note"></p>
 </section>
 
 <section class="planner" id="planner">
-  <h2>Farm portfolio planner — the best farm set for a budget</h2>
+  <h2>Farm portfolio planner</h2>
   <p id="planner-text"></p>
   <div class="plan-controls">
     <label>Capital budget <input id="plan-capital" type="number" min="50" step="50" value="1000"></label>
@@ -167,7 +172,7 @@
 </section>
 
 <section class="source" id="source">
-  <h2>Model source — the formula, and the code that runs it</h2>
+  <h2>Model source</h2>
   <p id="source-text"></p>
   <pre id="source-code"></pre>
 </section>
@@ -192,7 +197,7 @@
 
 <footer>
   <p>An implied value is this board's own claim, never make.fun's. A protocol recorded
-  as having no token may still have one its record does not carry. Nothing here is
+  as having no token may still have one. Nothing here is
   investment advice.</p>
 </footer>
 

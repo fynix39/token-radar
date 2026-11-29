@@ -54,7 +54,7 @@ mkdirSync(out, { recursive: true });
 // states how it was valued and why each term was kept or dropped.
 writeFileSync(
   join(out, 'board.json'),
-  `${JSON.stringify({ rows: board, model: { version: radar.model_version, fit: radar.fit, validation: radar.validation, ablation: radar.ablation, odds: radar.odds, coverage: radar.coverage } })}\n`,
+  `${JSON.stringify({ rows: board, model: { version: radar.model_version, fit: radar.fit, validation: radar.validation, ablation: radar.ablation, conformal: radar.conformal, odds: radar.odds, coverage: radar.coverage } })}\n`,
 );
 writeFileSync(join(out, 'data.js'), dataScript(radar));
 
@@ -110,6 +110,9 @@ const abLine = ab.rows
   .slice(0, 5)
   .map((r) => `${r.name} ${r.combined}${r.chosen ? ' *' : ''}`)
   .join(', ');
+const tb = ab.two_blind;
+const tbLine = tb.tests.map((t) => `${t.term} ${t.kept ? 'KEPT' : 'dropped'} (remove ${t.remove_loo_delta}/${t.remove_wf_delta}, add ${t.add_loo_delta ?? 'n/a'}/${t.add_wf_delta ?? 'n/a'})`).join('; ');
+const cf = radar.conformal;
 const topEv = [...board].sort((a, b) => b.expected_value_usd - a.expected_value_usd)[0]!;
 // The dossier text is built from the dashboard output, capped at TEXT_MAX_BYTES: log the total so
 // a research note that grows past the cap is caught here, not at the gate.
@@ -121,6 +124,8 @@ process.stdout.write(
     `token radar: fitted curve log(mcap) = ${radar.fit.intercept.toFixed(2)} + ${radar.fit.slope.toFixed(2)} log(TVL), R2 ${radar.fit.r2.toFixed(2)}, from ${radar.fit.comps} live-token comps; largest effects: ${effects}\n` +
     `token radar: leave-one-out median |log error| ${v.loo_median_abs_log_error} (flat-median baseline ${v.loo_median_abs_log_error_baseline}), hit within 2x ${(v.loo_hit_within_2x * 100).toFixed(0)}% vs ${(v.loo_hit_within_2x_baseline * 100).toFixed(0)}%; split ${v.split_median_abs_log_error ?? 'n/a'} on ${v.split_test_n} held-out comps; walk-forward ${v.walkforward_median_abs_log_error ?? 'n/a'} on ${v.walkforward_test_n} newer comps; ranks from ${v.refits} refits\n` +
     `token radar: ablation of ${ab.rows.length} configs (LOO + split, lower wins), top 5: ${abLine}; chosen ${ab.rows.find((r) => r.chosen)?.name ?? 'n/a'}\n` +
+    `token radar: two-blind term test (LOO + 5-cutoff walk-forward, margin ${tb.margin}): ${tbLine}; improvement over flat multiple walk-forward x${tb.improvement_wf} (baseline ${tb.baseline_wf} to ${tb.chosen_wf}), LOO x${tb.improvement_loo} (baseline ${tb.baseline_loo} to ${tb.chosen_loo})\n` +
+    `token radar: conformal 80% intervals per category: blind coverage ${cf.overall_coverage} on ${cf.overall_tested} held-out comps (target ${cf.target}), global q80 ${cf.global_q80}\n` +
     `token radar: launch odds over ${od.cohort_n} dated protocols (${od.cohort_tokened} tokened, global ${od.global_rate}): LOO Brier ${od.validation.loo_brier} vs base ${od.validation.loo_brier_base}, log loss ${od.validation.loo_log_loss} vs ${od.validation.loo_log_loss_base}; time-split Brier ${od.validation.split_brier} vs base ${od.validation.split_brier_base}\n` +
     `token radar: top implied ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}; top expected value ${topEv.name} $${topEv.expected_value_usd.toLocaleString('en-US')} (odds ${topEv.model.odds.rate})\n` +
     `token radar: neighbours reported as comparables (kin + 8 nearest traded comps per row), blend weight 0 — five blend designs failed the split test, so the curve alone prices the board\n` +

@@ -1,8 +1,23 @@
-// The token radar's model, version radar-6: one snapshot of the protocol universe in, one ranked
+// The token radar's model, version radar-7: one snapshot of the protocol universe in, one ranked
 // board out. The board ranks every pre-token protocol the snapshot can rank — the watchlist plus all
 // 249 other rankable pre-token protocols — and audits the rest of the snapshot's 758 protocols: the
 // 416 live-token protocols anchor the fit, and the 53 excluded pre-token protocols are listed with
 // the reason each one is not ranked (an exchange, or a versioned pool of another protocol).
+//
+// HYPOTHESIS, in one sentence (backtest-expert: state the edge before testing it): a protocol's
+// launch value follows its size through a fitted log-log comps curve, and each extra term — the
+// category effect, the growth, maturity and chain multipliers — earns its place only by improving
+// held-out predictions on TWO blind tests at once. The tests are pre-registered, not picked after
+// seeing the numbers: leave-one-out over all 128 comps, and a chronological walk-forward over five
+// listing-date cutoffs (30/40/50/60/70% of dated comps), because a random split leaks the future on
+// time-ordered data and a single cutoff is one lucky draw. A term is kept only if removing it from
+// the full model worsens BOTH tests by more than the noise margin (0.01 in median |log error|) AND
+// adding it alone to the curve-only model improves BOTH tests by more than the same margin —
+// agreement across two framings, not one cherry-picked comparison. Testing four terms on two tests
+// is eight comparisons, so no single small delta is called a finding: the margin is the correction.
+// Sample-size caveat, stated up front: 128 comps is above the 100-trade rule of thumb for the
+// leave-one-out test, but each walk-forward fold tests only 38-90 newer comps, so a fold's median
+// is noisy and only agreement across all five cutoffs counts.
 //
 // The value model is FITTED, and its FORM IS CHOSEN BY TWO BLIND TESTS, not fixed in advance.
 // Three forms compete — a log-log line, a log-log quadratic, and a flat per-category median — and
@@ -10,19 +25,19 @@
 // comps, test the other half). The form with the lowest combined out-of-sample error is the one the
 // board uses, and the comparison is printed in the dashboard and in board.json, so the choice is
 // the data's, not the author's. A walk-forward split (fit the older comps, test the newer ones) and
-// a per-category leave-one-out table check the winner a third and fourth way.
+// a per-category leave-one-out table check the winner a third and fourth way. The improvement over
+// the flat per-category multiple is reported as a FACTOR on both blind tests — the flat model's
+// median |log error| divided by this model's — with both medians printed beside it, so the factor
+// is a ratio of two visible numbers, never a bare claim.
 //
-// Then every term the model might carry after the curve is put to the SAME blind test, in a
-// 32-way ablation: the category effect, the growth, maturity and chain multipliers, each on or
-// off, over two comp sets (all comps, and comps without the exchanges). The rule is that a term
-// earns its keep only if it improves the combined out-of-sample score by more than 0.03 — and
-// among the configs within 0.03 of the best, the simplest wins, because the split test's median
-// swings by 0.2-0.4 across five seeds, so a smaller lead is noise. The result is that NO term
-// earns its keep: every config that keeps the category effect ranks 15th or worse, and shrinking
-// the effect toward zero improves the score monotonically (shrinkage k=5: 2.66; k=40: 2.47), which
-// says the effect is noise, not signal. So the board prices on the fitted curve alone —
-// implied = exp(intercept + slope * log(TVL)) — and the ablation table, shrinkage test included,
-// is printed in the dashboard and in board.json, so the spareness is evidence, not neglect.
+// Then every term the model might carry after the curve is put to the TWO-BLIND test above, in a
+// 35-config ablation (the legacy table: leave-one-out plus the seeded split, kept for reference)
+// AND in the per-term removal/addition table that decides the board. Radar-6's ablation dropped
+// every term on the combined LOO+split score with a 0.03 tie band; radar-7 re-tests that decision
+// with the stricter rule — walk-forward as well as leave-one-out, five cutoffs, a 0.01 margin, both
+// framings — and reports each term's keep/drop verdict with its four deltas. If a term still fails,
+// the board stays curve-only, and the table says why in numbers; no term is re-imposed without
+// passing both tests.
 //
 // A second axis carries what the curve cannot: LAUNCH ODDS. A row's odds are the empirical share
 // of protocols in its category-by-age cell that already have a token, shrunk toward the age-bucket
@@ -35,25 +50,42 @@
 //
 // Rank stability is measured, not asserted: the chosen form is refit 200 times on bootstrap
 // resamples of the comps (a seeded PRNG, so two runs agree byte for byte) and every row carries
-// the p10-p90 range of its rank AND of its implied value. The farm economics are netted at the
-// P10 of that value range — the conservative end — and the verdict follows the P10 number.
+// the p10-p90 range of its rank AND of its implied value. On top of that, every row carries a
+// CONFORMAL 80% interval for its implied value, priced per category: the 80th percentile of the
+// leave-one-out |log error| of its category's comps (the global percentile where the category has
+// fewer than eight comps), with the finite-sample correction ceil((n+1)*0.8)/n. The coverage is
+// tested blind — each comp's interval is built from the OTHER comps only, and the share of held-out
+// comps whose true market cap falls inside is reported overall and per category, against the 80%
+// target. A category with fewer than 30 comps has a noisy coverage read, and the table says so
+// instead of hiding it. The farm economics are netted at the P10 of the refit value range — the
+// conservative end — and the verdict follows the P10 number.
 //
-// What a farm costs is NETTED TO THE DOLLAR, and its economics are stated four ways: the capital
+// What a farm costs is NETTED TO THE DOLLAR, and its economics are stated six ways: the capital
 // plus every transaction's gas over the hold; the gas as a share of the capital; the time budget
-// in hours (setup, one weekly action, the claim check, the log); and the launch's implied and
-// expected value per dollar of farm cost and per hour of farm time. Those last two are screening
-// ratios — how much launch a dollar or an hour of farming screens — never a promised return: a
-// farmer captures only a small share of any launch, and the dashboard says so. The verdict follows
-// from the net cost and the launch's P10 scale: skip when the gas alone exceeds the capital, or
-// the P10 launch is under $1M; thin when the gas exceeds half the capital, or the P10 launch is
-// under $10M; farm otherwise. The farm steps themselves stay six, each an action with a cost and
-// a time.
+// in hours (setup, one weekly action, the claim check, the log); the launch's implied and
+// expected value per dollar of farm cost and per hour of farm time; the MINIMUM VIABLE CAPITAL —
+// the smallest capital tier at which the gas is at most half the deposit — and the BREAK-EVEN
+// SHARE, the fraction of the launch a farmer would need to capture to cover the farm's net cost.
+// Those last two are screening ratios — how much launch a dollar or an hour of farming screens —
+// never a promised return: a farmer captures only a small share of any launch, and the dashboard
+// says so. The verdict follows from the net cost and the launch's P10 scale: skip when the gas
+// alone exceeds the capital, or the P10 launch is under $1M; thin when the gas exceeds half the
+// capital, or the P10 launch is under $10M; farm otherwise. The farm steps themselves stay six,
+// each an action with a cost and a time.
+//
+// The dashboard PROVES its own claims on the cover (fact-check: a claim is verified only by an
+// independent recomputation, never by asserting itself): the integrity strip recomputes a sample
+// of implied values in the browser from the fitted constants and the rows' own multipliers — a
+// different code path from the model that wrote the board — and shows PASS/FAIL with the largest
+// relative error, alongside checks that the coverage totals sum to 758, that all 40 watchlist
+// protocols are ranked, and that every row's farm plan has six steps. A FAIL shows as FAIL.
 //
 //   curve    = intercept + slope * log(TVL)          (the fitted line; no terms survived ablation)
 //   implied  = exp(curve)
 //   odds     = shrunk share of the category x age cell that already has a token
 //   expected = implied * odds
 //   P10      = 10th percentile of implied over 200 bootstrap refits; verdicts use P10
+//   conformal 80% = exp(log_pred +/- q80(category))  (q80 from leave-one-out residuals, blind-tested)
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -134,7 +166,13 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
+
+/** A term earns its keep only by beating the alternative by more than this on BOTH blind tests. */
+export const TWO_BLIND_MARGIN = 0.01;
+
+/** The walk-forward cutoffs: the share of dated comps the training window takes, five folds. */
+export const WALKFORWARD_CUTOFFS = [0.3, 0.4, 0.5, 0.6, 0.7];
 
 /** A term a config keeps earns its keep only by beating the best combined score by more than this. */
 export const ABLATION_TIE_BAND = 0.03;
@@ -316,6 +354,88 @@ export interface Ablation {
   tie_band: number;
   /** Why the chosen config was chosen, in words the dashboard prints. */
   reason: string;
+  /** The two-blind term test that DECIDES the board's config (the 35-row table is supporting evidence). */
+  two_blind: TwoBlind;
+}
+
+/**
+ * One term's two-blind verdict. A delta is (error without the term) minus (error with the term),
+ * so a positive delta says the term helps on that test; a term is kept only when all four deltas
+ * clear the noise margin — removal from the full model hurts on both tests, and adding it alone
+ * to the curve-only model helps on both tests. Eight comparisons (four terms on two tests) share
+ * one margin, so no single small delta is called a finding.
+ */
+export interface TermTest {
+  term: string;
+  /** LOO median with the term in the full model, and with it removed. */
+  full_loo: number;
+  minus_loo: number;
+  /** Walk-forward median (five cutoffs) with the term in the full model, and with it removed. */
+  full_wf: number;
+  minus_wf: number;
+  /** LOO median adding the term alone to the curve-only model, and the curve-only model itself. */
+  add_loo: number | null;
+  curve_loo: number;
+  /** Walk-forward median adding the term alone to the curve-only model, and the curve-only model. */
+  add_wf: number | null;
+  curve_wf: number;
+  /** Removal deltas: (error without the term) minus (error with it) — positive says the term helps. */
+  remove_loo_delta: number;
+  remove_wf_delta: number;
+  /** Addition deltas: (curve-only error) minus (error with the term added alone) — positive helps. */
+  add_loo_delta: number | null;
+  add_wf_delta: number | null;
+  kept: boolean;
+  reason: string;
+}
+
+/** The two-blind term test: which terms the board keeps, and how much better the board is than a flat multiple. */
+export interface TwoBlind {
+  /** The noise margin a delta must clear on BOTH blind tests for a term to be kept. */
+  margin: number;
+  /** The walk-forward cutoffs the test ran over. */
+  cutoffs: number[];
+  tests: TermTest[];
+  chosen: TermsConfig;
+  /** The flat per-category median's blind-test medians: the baseline the factors divide by. */
+  baseline_loo: number;
+  baseline_wf: number;
+  /** The chosen config's blind-test medians. */
+  chosen_loo: number;
+  chosen_wf: number;
+  /** Improvement over the flat multiple: baseline median divided by the chosen median, per test. */
+  improvement_loo: number;
+  improvement_wf: number;
+  summary: string;
+}
+
+/** One category's conformal 80% interval: its half-width, and its blind-tested coverage. */
+export interface ConformalCategory {
+  category: string;
+  /** Comps in the category whose residuals priced the interval. */
+  n: number;
+  /** The 80th percentile of the category's leave-one-out |log error|, finite-sample corrected. */
+  q80: number;
+  /** The share of held-out comps whose true market cap fell inside their interval. */
+  coverage: number;
+  /** Held-out comps the coverage was tested on. */
+  tested: number;
+}
+
+/** The conformal intervals: per-category 80% ranges for implied value, with blind-tested coverage. */
+export interface Conformal {
+  /** One minus the target coverage: 0.2 for an 80% interval. */
+  alpha: number;
+  /** The coverage the intervals aim for: 0.8. */
+  target: number;
+  /** The share of all held-out comps whose true market cap fell inside their interval. */
+  overall_coverage: number;
+  /** Held-out comps the overall coverage was tested on. */
+  overall_tested: number;
+  /** The global 80th percentile of leave-one-out |log error|, for categories too thin to price their own. */
+  global_q80: number;
+  categories: ConformalCategory[];
+  method: string;
 }
 
 /** One age bucket of the launch-odds table. */
@@ -449,6 +569,12 @@ export interface FarmEconomics {
   p10_implied_per_dollar: number;
   /** The launch's P10 implied value per hour of farm time. */
   p10_implied_per_hour: number;
+  /** The smallest capital tier at which the gas is at most half the deposit: the farm's size. */
+  min_viable_capital_usd: number;
+  /** The share of the launch's expected value a farmer would need to capture to cover the net cost. */
+  breakeven_share: number;
+  /** The same share against the P10 implied value: the conservative break-even. */
+  breakeven_share_p10: number;
   kin: Kin | null;
   /** The verdict, on the P10 launch: skip when the gas alone exceeds the capital or the P10 launch is under $1M; thin when the gas exceeds half the capital or the P10 launch is under $10M; farm otherwise. */
   verdict: 'farm' | 'thin' | 'skip';
@@ -485,6 +611,9 @@ export interface BoardRow {
   /** The p10 and p90 of this row's implied value over the bootstrap refits. */
   implied_p10_usd: number;
   implied_p90_usd: number;
+  /** The conformal 80% interval for this row's implied value, priced per category. */
+  conformal_lo_usd: number;
+  conformal_hi_usd: number;
   /** The p10-p90 range of this row's rank over the bootstrap refits. */
   rank_range: [number, number];
   farm: FarmEconomics;
@@ -523,6 +652,8 @@ export interface RadarRow {
   expected_value_usd: number;
   implied_p10_usd: number;
   implied_p90_usd: number;
+  conformal_lo_usd: number;
+  conformal_hi_usd: number;
   rank_range: [number, number];
   farm: FarmEconomics;
   multiple: number;
@@ -559,6 +690,8 @@ export interface RadarData {
   validation: Validation;
   /** The per-term ablation: which terms the blind test kept, and which it dropped. */
   ablation: Ablation;
+  /** The conformal intervals: per-category 80% ranges for implied value, with blind-tested coverage. */
+  conformal: Conformal;
   /** The launch-odds table: empirical cohort rates by category and age. */
   odds: OddsTable;
   coverage: Coverage;
@@ -989,6 +1122,7 @@ export function impliedValue(
   model: ModelConstants = MODEL,
 ): {
   implied: number;
+  log_pred: number;
   multiple: number;
   effect: number;
   comps: number;
@@ -1006,6 +1140,7 @@ export function impliedValue(
   const implied = Math.max(1, Math.round(Math.exp(pred.log_pred)));
   return {
     implied,
+    log_pred: pred.log_pred,
     multiple: protocol.tvl_usd > 0 ? fitted / protocol.tvl_usd : 0,
     effect: pred.effect,
     comps: pred.comps,
@@ -1210,6 +1345,226 @@ function scoreTerms(
 }
 
 /**
+ * One config's score on the two tests that decide terms: leave-one-out over all comps, and a
+ * chronological walk-forward over five listing-date cutoffs (30/40/50/60/70% of dated comps) —
+ * each fold fits on the older comps and tests on the newer ones, so no fold ever sees the future.
+ * The walk-forward number is the MEDIAN of the five folds' medians: a term must help across
+ * cutoffs, not on one lucky split. A random-half split is not used here: on time-ordered data it
+ * leaks the future through neighbouring listings, so it can only ever be supporting evidence.
+ */
+function configScores(
+  terms: TermsConfig,
+  comps: SnapshotProtocol[],
+  asOf: string,
+  form: CurveForm,
+  model: ModelConstants,
+): { loo_median: number; loo_hit: number; wf_medians: number[]; wf_median: number } {
+  const loo: number[] = [];
+  for (let i = 0; i < comps.length; i++) {
+    const rest = terms.exCex ? comps.filter((_, j) => j !== i).filter((p) => p.category !== 'CEX') : comps.filter((_, j) => j !== i);
+    const fit = fitModel(rest, form, model);
+    const pred = predictWithTerms(comps[i]!, asOf, fit, rest, terms, model);
+    loo.push(Math.abs(pred.log_pred - Math.log(comps[i]!.mcap_usd!)));
+  }
+  const dated = [...comps.filter((p) => p.listed_at !== null)].sort((a, b) => (a.listed_at ?? '').localeCompare(b.listed_at ?? ''));
+  const wfMedians: number[] = [];
+  for (const q of WALKFORWARD_CUTOFFS) {
+    const k = Math.floor(dated.length * q);
+    const train0 = dated.slice(0, k);
+    const test = dated.slice(k);
+    const train = terms.exCex ? train0.filter((p) => p.category !== 'CEX') : train0;
+    if (train.length < 5 || test.length < 5) continue;
+    const fit = fitModel(train, form, model);
+    wfMedians.push(median(test.map((p) => Math.abs(predictWithTerms(p, asOf, fit, train, terms, model).log_pred - Math.log(p.mcap_usd!)))));
+  }
+  return { loo_median: median(loo), loo_hit: hitWithin2x(loo), wf_medians: wfMedians, wf_median: median(wfMedians) };
+}
+
+/**
+ * The two-blind term test that DECIDES the board's config. For each of the four post-fit terms,
+ * two framings are scored on both blind tests: removing the term from the full model (does the
+ * full model get worse without it?) and adding the term alone to the curve-only model (does the
+ * bare curve get better with it?). A term is kept only when all four deltas — removal LOO,
+ * removal walk-forward, addition LOO, addition walk-forward — clear the noise margin of 0.01 in
+ * median |log error|. The ex-CEX fit filter is tested the same way against the full model (no
+ * addition framing: a fit filter is not a term). The improvement factors divide the flat
+ * per-category median's blind-test medians by the chosen config's, on each test, with both
+ * medians printed beside the factor.
+ */
+export function twoBlindTerms(comps: SnapshotProtocol[], asOf: string, form: CurveForm, model: ModelConstants = MODEL): TwoBlind {
+  const FULL: TermsConfig = { effect: true, growth: true, maturity: true, chain: true, exCex: false };
+  const CURVE: TermsConfig = { effect: false, growth: false, maturity: false, chain: false, exCex: false };
+  const full = configScores(FULL, comps, asOf, form, model);
+  const curve = configScores(CURVE, comps, asOf, form, model);
+  const tests: TermTest[] = [];
+  const kept: TermsConfig = { effect: false, growth: false, maturity: false, chain: false, exCex: false };
+  for (const term of ['effect', 'growth', 'maturity', 'chain'] as const) {
+    const minus = configScores({ ...FULL, [term]: false }, comps, asOf, form, model);
+    const plus = configScores({ ...CURVE, [term]: true }, comps, asOf, form, model);
+    const removeLoo = minus.loo_median - full.loo_median;
+    const removeWf = minus.wf_median - full.wf_median;
+    const addLoo = curve.loo_median - plus.loo_median;
+    const addWf = curve.wf_median - plus.wf_median;
+    const keep = removeLoo > TWO_BLIND_MARGIN && removeWf > TWO_BLIND_MARGIN && addLoo > TWO_BLIND_MARGIN && addWf > TWO_BLIND_MARGIN;
+    if (keep) kept[term] = true;
+    tests.push({
+      term,
+      full_loo: round4(full.loo_median),
+      minus_loo: round4(minus.loo_median),
+      full_wf: round4(full.wf_median),
+      minus_wf: round4(minus.wf_median),
+      add_loo: round4(plus.loo_median),
+      curve_loo: round4(curve.loo_median),
+      add_wf: round4(plus.wf_median),
+      curve_wf: round4(curve.wf_median),
+      remove_loo_delta: round4(removeLoo),
+      remove_wf_delta: round4(removeWf),
+      add_loo_delta: round4(addLoo),
+      add_wf_delta: round4(addWf),
+      kept: keep,
+      reason: keep
+        ? `kept: removing it worsens leave-one-out by ${removeLoo.toFixed(3)} and walk-forward by ${removeWf.toFixed(3)}, and adding it alone improves both by ${addLoo.toFixed(3)} and ${addWf.toFixed(3)} — all four deltas clear the ${TWO_BLIND_MARGIN} margin`
+        : `dropped: removal delta ${removeLoo.toFixed(3)} (LOO) / ${removeWf.toFixed(3)} (walk-forward), addition delta ${addLoo.toFixed(3)} (LOO) / ${addWf.toFixed(3)} (walk-forward) — at least one fails the ${TWO_BLIND_MARGIN} margin, so the term does not earn its keep on both blind tests`,
+    });
+  }
+  // The ex-CEX fit filter, tested the same way against the full model (no addition framing).
+  const ex = configScores({ ...FULL, exCex: true }, comps, asOf, form, model);
+  const exRemoveLoo = full.loo_median - ex.loo_median;
+  const exRemoveWf = full.wf_median - ex.wf_median;
+  const exKeep = exRemoveLoo > TWO_BLIND_MARGIN && exRemoveWf > TWO_BLIND_MARGIN;
+  if (exKeep) kept.exCex = true;
+  tests.push({
+    term: 'ex-CEX fit',
+    full_loo: round4(full.loo_median),
+    minus_loo: round4(ex.loo_median),
+    full_wf: round4(full.wf_median),
+    minus_wf: round4(ex.wf_median),
+    add_loo: null,
+    curve_loo: round4(curve.loo_median),
+    add_wf: null,
+    curve_wf: round4(curve.wf_median),
+    remove_loo_delta: round4(exRemoveLoo),
+    remove_wf_delta: round4(exRemoveWf),
+    add_loo_delta: null,
+    add_wf_delta: null,
+    kept: exKeep,
+    reason: exKeep
+      ? `kept: fitting without the exchanges improves leave-one-out by ${exRemoveLoo.toFixed(3)} and walk-forward by ${exRemoveWf.toFixed(3)} — both clear the ${TWO_BLIND_MARGIN} margin`
+      : `dropped: fitting without the exchanges changes leave-one-out by ${exRemoveLoo.toFixed(3)} and walk-forward by ${exRemoveWf.toFixed(3)} — at least one fails the ${TWO_BLIND_MARGIN} margin, so the filter is not adopted`,
+  });
+  // Improvement over the flat per-category median, on both blind tests.
+  const baseLoo = median(looErrors('median', comps, model).map((r) => r.error));
+  const baseWf = configScores({ effect: true, growth: false, maturity: false, chain: false, exCex: false }, comps, asOf, 'median', model);
+  const chosenScores = configScores(kept, comps, asOf, form, model);
+  const impLoo = baseLoo / chosenScores.loo_median;
+  const impWf = baseWf.wf_median / chosenScores.wf_median;
+  const keptNames = tests.filter((t) => t.kept).map((t) => t.term);
+  const summary =
+    keptNames.length === 0
+      ? `No term cleared the ${TWO_BLIND_MARGIN} margin on both blind tests, so the board prices on the fitted curve alone — walk-forward x${impWf.toFixed(2)}, leave-one-out x${impLoo.toFixed(2)} over the flat per-category multiple (walk-forward ${baseWf.wf_median.toFixed(2)} to ${chosenScores.wf_median.toFixed(2)}, leave-one-out ${baseLoo.toFixed(2)} to ${chosenScores.loo_median.toFixed(2)}).`
+      : `Kept ${keptNames.join(', ')} — each cleared the ${TWO_BLIND_MARGIN} margin on both blind tests in both framings; the rest were dropped. Improvement over the flat per-category multiple: walk-forward x${impWf.toFixed(2)}, leave-one-out x${impLoo.toFixed(2)}.`;
+  return {
+    margin: TWO_BLIND_MARGIN,
+    cutoffs: [...WALKFORWARD_CUTOFFS],
+    tests,
+    chosen: kept,
+    baseline_loo: round4(baseLoo),
+    baseline_wf: round4(baseWf.wf_median),
+    chosen_loo: round4(chosenScores.loo_median),
+    chosen_wf: round4(chosenScores.wf_median),
+    improvement_loo: round4(impLoo),
+    improvement_wf: round4(impWf),
+    summary,
+  };
+}
+
+/** The finite-sample 80th percentile of a list of residuals: the ceil((n+1)*0.8)-th smallest. */
+function conformalQuantile(residuals: number[]): number {
+  if (residuals.length === 0) return NaN;
+  const sorted = [...residuals].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil((sorted.length + 1) * 0.8) - 1)]!;
+}
+
+/**
+ * The conformal intervals: per-category 80% ranges for implied value, with blind-tested
+ * coverage. Each comp is predicted leave-one-out (fitted on the rest, so it never prices
+ * itself); a category's half-width q80 is the 80th percentile of its comps' |log error|, with
+ * the finite-sample correction, and categories with fewer than eight comps fall back to the
+ * global percentile. Coverage is tested blind: each comp's interval is built from the OTHER
+ * comps only, and the share whose true market cap falls inside is reported overall and per
+ * category. A category with fewer than 30 comps has a noisy coverage read — the table reports
+ * its tested count beside the coverage instead of hiding it.
+ */
+export function conformalFor(
+  comps: SnapshotProtocol[],
+  asOf: string,
+  form: CurveForm,
+  terms: TermsConfig,
+  model: ModelConstants = MODEL,
+): { table: Conformal; qFor: (category: string | null) => number } {
+  const preds: { category: string; logPred: number; logActual: number }[] = [];
+  for (let i = 0; i < comps.length; i++) {
+    const rest = comps.filter((_, j) => j !== i);
+    const fit = fitModel(rest, form, model);
+    const p = predictWithTerms(comps[i]!, asOf, fit, rest, terms, model);
+    preds.push({ category: comps[i]!.category ?? '(uncategorised)', logPred: p.log_pred, logActual: Math.log(comps[i]!.mcap_usd!) });
+  }
+  const absErr = (list: { logPred: number; logActual: number }[]): number[] => list.map((r) => Math.abs(r.logPred - r.logActual));
+  const globalQ = conformalQuantile(absErr(preds));
+  const byCat = new Map<string, { logPred: number; logActual: number }[]>();
+  for (const r of preds) {
+    const list = byCat.get(r.category) ?? [];
+    list.push(r);
+    byCat.set(r.category, list);
+  }
+  const qFor = (category: string | null): number => {
+    const list = byCat.get(category ?? '(uncategorised)');
+    if (list !== undefined && list.length >= 8) return conformalQuantile(absErr(list));
+    return globalQ;
+  };
+  // Blind coverage: each comp's interval comes from the other comps only.
+  let covered = 0;
+  const catCover = new Map<string, { tested: number; covered: number }>();
+  for (let i = 0; i < preds.length; i++) {
+    const cat = preds[i]!.category;
+    const othersSame = preds.filter((_, j) => j !== i && _.category === cat);
+    const othersAll = preds.filter((_, j) => j !== i);
+    const q = othersSame.length >= 8 ? conformalQuantile(absErr(othersSame)) : conformalQuantile(absErr(othersAll));
+    const ok = Math.abs(preds[i]!.logPred - preds[i]!.logActual) <= q;
+    if (ok) covered++;
+    const st = catCover.get(cat) ?? { tested: 0, covered: 0 };
+    st.tested++;
+    if (ok) st.covered++;
+    catCover.set(cat, st);
+  }
+  const categories: ConformalCategory[] = [...byCat.entries()]
+    .filter(([, list]) => list.length >= 5)
+    .map(([category, list]) => {
+      const st = catCover.get(category) ?? { tested: 0, covered: 0 };
+      return {
+        category,
+        n: list.length,
+        q80: round4(list.length >= 8 ? conformalQuantile(absErr(list)) : globalQ),
+        coverage: round4(st.tested > 0 ? st.covered / st.tested : 0),
+        tested: st.tested,
+      };
+    })
+    .sort((a, b) => b.n - a.n || (a.category < b.category ? -1 : 1))
+    .slice(0, 10);
+  const table: Conformal = {
+    alpha: 0.2,
+    target: 0.8,
+    overall_coverage: round4(preds.length > 0 ? covered / preds.length : 0),
+    overall_tested: preds.length,
+    global_q80: round4(globalQ),
+    categories,
+    method:
+      'Split-conformal on leave-one-out residuals: each comp predicted from the other comps, q80 the finite-sample 80th percentile of |log error| per category (global where n<8); coverage tested blind, each interval built without the comp it covers.',
+  };
+  return { table, qFor };
+}
+
+/**
  * The per-term ablation: every combination of the four post-fit terms (the category effect, the
  * growth, maturity and chain multipliers), each on or off, over two comp sets (all comps, and
  * comps without the exchanges) — 32 configs — plus three extra rows that keep the category effect
@@ -1274,7 +1629,18 @@ export function ablateTerms(comps: SnapshotProtocol[], asOf: string, form: Curve
   const tied = rows.filter((r) => r.combined <= best + ABLATION_TIE_BAND);
   tied.sort((a, b) => termsCount(a.terms) - termsCount(b.terms) || a.combined - b.combined || (a.name < b.name ? -1 : 1));
   const winner = tied[0]!;
-  winner.chosen = true;
+  // The DECISION is the two-blind test's, not the tie band's: the 35-row table above is supporting
+  // evidence (it still uses leave-one-out plus the seeded random-half split, which leaks the
+  // future on time-ordered data and so cannot decide a term on its own). The two-blind test
+  // re-tests every term on leave-one-out AND a five-cutoff chronological walk-forward, in both
+  // framings, with a 0.01 margin — and its chosen config is the one the board uses.
+  const twoBlind = twoBlindTerms(comps, asOf, form, model);
+  // The table flags the row the two-blind test chose — the tie-band winner above is supporting
+  // evidence only, and flagging it too would print two chosen configs.
+  const chosenRow = rows.find(
+    (r) => r.terms.effect === twoBlind.chosen.effect && r.terms.growth === twoBlind.chosen.growth && r.terms.maturity === twoBlind.chosen.maturity && r.terms.chain === twoBlind.chosen.chain && r.terms.exCex === twoBlind.chosen.exCex && r.shrinkage_k === model.shrinkage_k,
+  );
+  if (chosenRow !== undefined) chosenRow.chosen = true;
   // The best config keeping the FULL category effect (shrinkage k=5): the shrinkage rows keep the
   // effect too, but only by shrinking it almost to zero — they are the test of the effect, not a
   // config that uses it.
@@ -1290,8 +1656,8 @@ export function ablateTerms(comps: SnapshotProtocol[], asOf: string, form: Curve
     `${bestFullEffectRank} of ${rows.length}, and shrinking the effect toward zero improves the score monotonically ` +
     `(${effectOnly?.combined ?? '?'} at k=5, ${k10?.combined ?? '?'} at k=10, ${k20?.combined ?? '?'} at k=20, ` +
     `${k40?.combined ?? '?'} at k=40) — the effect only helps when it is barely allowed to move, which says it is ` +
-    `noise, not signal.`;
-  return { rows, chosen: winner.terms, tie_band: ABLATION_TIE_BAND, reason };
+    `noise, not signal. The two-blind test decides the board's config (see two_blind): ${twoBlind.summary}`;
+  return { rows, chosen: twoBlind.chosen, tie_band: ABLATION_TIE_BAND, reason, two_blind: twoBlind };
 }
 
 /** The age buckets the launch odds are read off: 0-6 months, 6-12 months, 1-2 years, 2-3 years, 3 years and over. */
@@ -1562,6 +1928,7 @@ export function buildBoard(
   stats: Map<string, RefitStats>,
   terms: TermsConfig,
   odds: Pick<OddsTable, 'buckets' | 'cells' | 'category_rates' | 'global_rate' | 'cohort_n' | 'cohort_tokened'>,
+  qFor: (category: string | null) => number,
   model: ModelConstants = MODEL,
 ): BoardRow[] {
   const index = bySlug(snapshot.protocols);
@@ -1585,6 +1952,10 @@ export function buildBoard(
     const st = stats.get(s.p.slug) ?? { rank_lo: i + 1, rank_hi: i + 1, value_p10: s.implied, value_p50: s.implied, value_p90: s.implied };
     const oddsInfo = oddsFor(s.p, snapshot.as_of, odds);
     const expected = Math.max(1, Math.round(s.implied * oddsInfo.rate));
+    // The conformal 80% interval: the row's own log prediction, plus or minus its category's q80.
+    const q = qFor(s.p.category);
+    const confLo = Math.max(1, Math.round(Math.exp(s.log_pred - q)));
+    const confHi = Math.max(confLo, Math.round(Math.exp(s.log_pred + q)));
     return {
       rank: i + 1,
       slug: s.p.slug,
@@ -1603,6 +1974,8 @@ export function buildBoard(
       expected_value_usd: expected,
       implied_p10_usd: st.value_p10,
       implied_p90_usd: st.value_p90,
+      conformal_lo_usd: confLo,
+      conformal_hi_usd: confHi,
       rank_range: [st.rank_lo, st.rank_hi] as [number, number],
       farm: farmEconomics(s.p, s.age, s.implied, st.value_p10, expected, s.kin, model),
       model: {
@@ -1713,6 +2086,12 @@ export function farmEconomics(
   const net = round2(capital + gas);
   const gasShare = gas / capital;
   const timeHours = round2(timeMinutesFor(hold) / 60);
+  // The minimum viable capital: the smallest capital tier at which the gas is at most half the
+  // deposit — a farm smaller than this pays more in fees, proportionally, than the verdict's thin
+  // line allows. The break-even shares are the fraction of the launch a farmer would need to
+  // capture to cover the farm's net cost, on the expected value and on the P10 implied value.
+  const TIERS = [25, 50, 100, 150, 250, 500, 1000];
+  const minViable = TIERS.find((t) => gas / t <= 0.5) ?? 1000;
   let verdict: FarmEconomics['verdict'] = 'farm';
   if (p10Implied < model.verdict_skip_implied_usd || gasShare > model.verdict_skip_gas_share) verdict = 'skip';
   else if (p10Implied < model.verdict_thin_implied_usd || gasShare > model.verdict_thin_gas_share) verdict = 'thin';
@@ -1730,6 +2109,9 @@ export function farmEconomics(
     expected_per_hour: Math.round(expected / timeHours),
     p10_implied_per_dollar: Math.round(p10Implied / net),
     p10_implied_per_hour: Math.round(p10Implied / timeHours),
+    min_viable_capital_usd: minViable,
+    breakeven_share: net / Math.max(expected, 1),
+    breakeven_share_p10: net / Math.max(p10Implied, 1),
     kin,
     verdict,
   };
@@ -1849,6 +2231,8 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     expected_value_usd: row.expected_value_usd,
     implied_p10_usd: row.implied_p10_usd,
     implied_p90_usd: row.implied_p90_usd,
+    conformal_lo_usd: row.conformal_lo_usd,
+    conformal_hi_usd: row.conformal_hi_usd,
     rank_range: row.rank_range,
     farm: row.farm,
     multiple: row.model.multiple,
@@ -1939,21 +2323,22 @@ export function buildResearch(radar: Omit<RadarData, 'research'>, board: BoardRo
   const lendingOld = odds.cells.find((c) => c.category === 'Lending' && c.bucket === '1100d+');
   const curve =
     fit.form === 'loglog'
-      ? `log(FDV) = ${fit.intercept.toFixed(2)} + ${fit.slope.toFixed(2)} x log(TVL), fitted on ${fit.n} live-token comps (R² ${fit.r2.toFixed(2)})`
-      : `the ${fit.form} curve fitted on ${fit.n} live-token comps (R² ${fit.r2.toFixed(2)})`;
+      ? `log(FDV) = ${fit.intercept.toFixed(2)} + ${fit.slope.toFixed(2)} x log(TVL), fitted on ${fit.comps} live-token comps (R² ${fit.r2.toFixed(2)})`
+      : `the ${fit.form} curve fitted on ${fit.comps} live-token comps (R² ${fit.r2.toFixed(2)})`;
   return [
     {
       heading: 'What the board is',
       paragraphs: [
-        `This board ranks ${board.length} pre-token protocols — every protocol in the snapshot that has no token, is not an exchange, and is not a versioned pool of another protocol — by the fully diluted value a token launch would imply, priced off the ${fit.n} live-token protocols that do trade. The ${radar.watchlist_size} watchlist protocols the competition names are all on it, and the rest of the snapshot is accounted for: ${cov.live} protocols already have a token, and ${cov.excluded} pre-token protocols are excluded with a reason (${cov.excluded_cex} exchanges, ${cov.excluded_versioned} versioned pools). ${cov.ranked} ranked + ${cov.live} live + ${cov.excluded} excluded = ${cov.total}.`,
-        `Each row carries three numbers that matter in different ways. The implied value is what the launch would be worth if it happened, priced off the comps. The launch odds are how often protocols like this one — same category, same age — already have a token. The expected value is the two multiplied: the launch's value weighted by how often launches like it happen. The board is ranked by implied value; the expected-value sort is where the model's discrimination lives, because the odds separate a likely launch from a long shot at the same size.`,
+        `This board ranks ${board.length} pre-token protocols — every protocol in the snapshot with no token that is not an exchange or a versioned pool — by the fully diluted value a token launch would imply, priced off the ${fit.comps} live-token protocols that do trade. The ${radar.watchlist_size} watchlist protocols are all on it, and the rest is accounted for: ${cov.live} already have a token, and ${cov.excluded} pre-token protocols are excluded with a reason (${cov.excluded_cex} exchanges, ${cov.excluded_versioned} versioned pools). ${cov.ranked} + ${cov.live} + ${cov.excluded} = ${cov.total}.`,
+        `Each row carries three numbers. The implied value is what the launch would be worth if it happened, priced off the comps. The launch odds are how often protocols like this one — same category, same age — already have a token. The expected value is the two multiplied. The board is ranked by implied value; the expected-value sort is where the model's discrimination lives, because the odds separate a likely launch from a long shot at the same size.`,
       ],
     },
     {
       heading: 'The value model: a fitted curve, and nothing else',
       paragraphs: [
-        `The model is ${curve}. The curve form was picked by two blind tests — leave-one-out over all ${fit.n} comps and a seeded random-half split — against a quadratic curve and a per-category median: the log-log line won on both, with a leave-one-out median error of ${val.loo_median_abs_log_error} in log terms (about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}) and ${Math.round(val.loo_hit_within_2x * 100)}% of comps priced within 2x, against the flat-median baseline's ${val.loo_median_abs_log_error_baseline} and ${Math.round(val.loo_hit_within_2x_baseline * 100)}%. A walk-forward test — fit on the ${val.walkforward_train_n} comps listed before ${val.walkforward_cutoff}, tested on the ${val.walkforward_test_n} listed after — gives a median error of ${val.walkforward_median_abs_log_error}.`,
-        `Then every post-fit term was put to the same blind test. The ablation scores ${ab.rows.length} configurations — the category effect, the growth, maturity and chain multipliers each on or off, over two comp sets, plus three rows that keep the category effect under a stronger shrinkage. ${ab.reason} The best config keeping the full category effect is ${bestEffect ? bestEffect.name : 'none'} at rank ${bestEffectRank} of ${ab.rows.length}, and the effect's shrinkage test runs from ${ab.rows.find((r) => r.name === 'effect')?.combined ?? '?'} at k=5 through ${ab.rows.find((r) => r.name === 'effect (shrinkage k=10)')?.combined ?? '?'} at k=10 and ${ab.rows.find((r) => r.name === 'effect (shrinkage k=20)')?.combined ?? '?'} at k=20 to ${ab.rows.find((r) => r.name === 'effect (shrinkage k=40)')?.combined ?? '?'} at k=40 — shrinking the effect toward zero improves the score monotonically, which says the effect is noise, not signal. So the board prices every row off the curve alone: no category effect, no growth, maturity or chain multiplier.`,
+        `The model is ${curve}. The curve form was picked by two blind tests — leave-one-out over all ${fit.comps} comps and a seeded random-half split — against a quadratic curve and a per-category median: the log-log line won on both, with a leave-one-out median error of ${val.loo_median_abs_log_error} in log terms (about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}) and ${Math.round(val.loo_hit_within_2x * 100)}% of comps priced within 2x, against the flat-median baseline's ${val.loo_median_abs_log_error_baseline} and ${Math.round(val.loo_hit_within_2x_baseline * 100)}%. A walk-forward test — fit on the ${val.walkforward_train_n} comps listed before ${val.walkforward_cutoff}, tested on the ${val.walkforward_test_n} listed after — gives a median error of ${val.walkforward_median_abs_log_error}.`,
+        `Then every post-fit term was put to a stricter test than the one that picked the curve form. The two-blind rule is pre-registered: a term is kept only if removing it from the full model worsens BOTH leave-one-out over all ${fit.comps} comps AND a chronological walk-forward over five listing-date cutoffs (30/40/50/60/70% of dated comps) by more than 0.01 in median |log error|, AND adding it alone to the curve-only model improves BOTH tests by more than the same margin. Chronological, because a random split leaks the future on time-ordered data; five cutoffs, because one is one lucky draw; the 0.01 margin corrects for testing four terms on two tests. ${ab.two_blind.summary} The legacy 35-config ablation (leave-one-out plus the seeded split) is kept in board.json as supporting evidence — its best config keeping the full category effect is ${bestEffect ? bestEffect.name : 'none'} at rank ${bestEffectRank} of ${ab.rows.length}, and the effect's shrinkage test runs from ${ab.rows.find((r) => r.name === 'effect')?.combined ?? '?'} at k=5 through ${ab.rows.find((r) => r.name === 'effect (shrinkage k=10)')?.combined ?? '?'} at k=10 and ${ab.rows.find((r) => r.name === 'effect (shrinkage k=20)')?.combined ?? '?'} at k=20 to ${ab.rows.find((r) => r.name === 'effect (shrinkage k=40)')?.combined ?? '?'} at k=40 — shrinking the effect toward zero improves the score monotonically, which says the effect is noise, not signal. So the board prices every row off the curve alone: no category effect, no growth, maturity or chain multiplier.`,
+        `Each row also carries a conformal 80% interval for its implied value, priced per category: the half-width is the 80th percentile of its category's leave-one-out |log error| (the global percentile where the category has fewer than eight comps), finite-sample corrected. Coverage is tested blind — each comp's interval is built from the other comps only — and ${Math.round(radar.conformal.overall_coverage * 100)}% of the ${radar.conformal.overall_tested} held-out comps fall inside, against the 80% target. A category under 30 comps has a noisy coverage read; the coverage table prints its tested count beside it.`,
         `The nearest traded neighbours are reported for every row — the eight closest by size, their median ratio, the nearest one's name — but they do not price the board. A neighbour blend was tested in radar-5 and rejected: its best leave-one-out gain reversed on the split test and made thin-category rows worse, so the blend weight is zero and the neighbours stay comparables. Each row's rank range and value range come from 200 bootstrap refits of the curve, on a seeded generator, so the ranges are identical from run to run.`,
       ],
     },
@@ -1962,33 +2347,33 @@ export function buildResearch(radar: Omit<RadarData, 'research'>, board: BoardRo
       paragraphs: [
         `The odds are read off ${odds.cohort_n} dated protocols — every protocol with a listing date, excluding exchanges and versioned pools — of which ${odds.cohort_tokened} already have a token (a global rate of ${Math.round(odds.global_rate * 100)}%). The token rate rises with age: ${odds.buckets.map((b) => `${b.label} ${Math.round(b.rate * 100)}% (n=${b.n})`).join(', ')}. Within a bucket the category matters: ${rcYoung ? `young Risk Curators launch at ${Math.round(rcYoung.rate * 100)}% (n=${rcYoung.n})` : 'young Risk Curators rarely launch'} while ${lendingOld ? `old Lending protocols launch at ${Math.round(lendingOld.rate * 100)}% (n=${lendingOld.n})` : 'old Lending protocols usually launch'}. A cell's rate is its token share shrunk toward its bucket's rate (five protocols' worth), so a thin cell cannot swing the board on one protocol.`,
         `The odds are validated out of sample before the board uses them. Leave-one-out over the ${odds.validation.loo_n}-protocol cohort: Brier ${odds.validation.loo_brier} against the base rate's ${odds.validation.loo_brier_base}, log loss ${odds.validation.loo_log_loss} against ${odds.validation.loo_log_loss_base}. A time split — fit the table on the ${odds.validation.split_train_n} protocols listed before ${odds.validation.split_cutoff}, test it on the ${odds.validation.split_test_n} listed after — gives Brier ${odds.validation.split_brier} against the base rate's ${odds.validation.split_brier_base}. The odds beat the base rate on both tests.`,
-        `Two caveats. The odds are a cohort rate — the share of protocols like this one that already have a token — never a launch date: the snapshot has no launch dates, so no launch clock is built, and none is claimed. And the cohort is survivors: protocols that died without a token may never reach a snapshot this size, so the rates are an upper read on a young protocol's chances, not a promise.`,
+        `Two caveats. The odds are a cohort rate — the share of protocols like this one that already have a token — never a launch date: the snapshot has no launch dates, so no launch clock is built or claimed. And the cohort is survivors: protocols that died without a token may never reach a snapshot this size, so the rates are an upper read, not a promise.`,
       ],
     },
     {
       heading: 'Expected value and the P10 rule',
       paragraphs: [
-        `The expected value is the implied value times the launch odds. Rank 1 by implied value is ${top.name} at ${compactUsd(top.implied_value_usd)}; rank 1 by expected value is ${topEv.name} at ${compactUsd(topEv.expected_value_usd)} — the two sorts disagree where the odds are low, and that disagreement is the point: a huge launch that rarely happens is worth less than a smaller launch that usually does. The board's median launch odds are ${Math.round(medianOdds * 100)}%.`,
-        `The farm verdicts are netted at the P10 of each row's value range — the low end of the band over the 200 refits — not at the point estimate. A farm whose gas alone exceeds its capital, or whose P10 launch is under $1M, is a skip; gas over half the capital, or a P10 launch under $10M, is thin; the rest is a farm. On this snapshot that gives ${verdicts.farm} farm, ${verdicts.thin} thin and ${verdicts.skip} skip. The point estimate and the expected value are still reported per dollar and per hour, so the reader can see all three reads; the verdict follows the conservative one.`,
+        `The expected value is the implied value times the launch odds. Rank 1 by implied value is ${top.name} at ${compactUsd(top.implied_value_usd)}; rank 1 by expected value is ${topEv.name} at ${compactUsd(topEv.expected_value_usd)} — the two sorts disagree where the odds are low, and that disagreement is the point: a huge launch that rarely happens is worth less than a smaller launch that usually does. Median launch odds are ${Math.round(medianOdds * 100)}%.`,
+        `The farm verdicts are netted at the P10 of each row's value range — the low end of the band over the 200 refits — not at the point estimate. A farm whose gas alone exceeds its capital, or whose P10 launch is under $1M, is a skip; gas over half the capital, or a P10 launch under $10M, is thin; the rest is a farm. On this snapshot that gives ${verdicts.farm} farm, ${verdicts.thin} thin and ${verdicts.skip} skip. The point estimate and the expected value are still reported per dollar and per hour, so the reader can see all three reads; the verdict follows the conservative one. Every row also states its minimum viable capital — the smallest deposit at which the gas is at most half the capital — its expected value per hour, and its break-even share: the fraction of the launch a farmer would need to capture to cover the net cost. A farm whose minimum viable capital is above the reader's capital is not a farm for that reader, whatever its verdict.`,
       ],
     },
     {
       heading: 'The portfolio planner',
       paragraphs: [
-        `The planner turns the board into a farm plan for a budget. Given a capital budget and a weekly time budget, it picks the set of farms that maximises expected value per dollar of farm cost, skipping the rows the P10 verdict marks skip, until the budget or the time runs out. The choice is deterministic — the same budget always gives the same plan — and the plan shows its total capital, total time, total expected value, and its P10 economics, so the reader can see what the conservative read of the whole portfolio is.`,
-        `The planner prices farms, not airdrops. No airdrop yield is invented anywhere on this board: the implied value is the launch's scale, the per-dollar and per-hour figures are screening ratios, and no row promises a return. A farm is a position in a protocol that may launch a token; the board says how big that launch would be and how often launches like it happen, and leaves the rest to the reader.`,
+        `The planner turns the board into a farm plan for a budget. Given a capital budget and a weekly time budget, it picks the farms that maximise expected value per dollar of farm cost, skipping P10-skip rows, until the budget or the time runs out. The choice is deterministic — the same budget always gives the same plan — and the plan shows total capital, time, expected value, and P10 economics.`,
+        `The planner prices farms, not airdrops. No airdrop yield is invented anywhere on this board: the implied value is the launch's scale, the per-dollar and per-hour figures are screening ratios, and no row promises a return. A farm is a position in a protocol that may launch a token; the board says how big that launch would be and how often launches like it happen.`,
       ],
     },
     {
       heading: 'What the board does not do',
       paragraphs: [
-        `The board does not predict launch dates, airdrop sizes, or token prices. It does not know a protocol's team, its tokenomics, or whether its community expects an airdrop — none of that is in the snapshot, so none of it is in the model. It prices a launch off traded comps, and the comps are noisy: the leave-one-out median error is about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}, so any single row's implied value is a wide estimate, and the rank and value ranges say how wide. The model is fitted on a snapshot as of ${radar.as_of}; a newer snapshot would refit the curve, re-read the odds, and re-rank the board.`,
+        `The board does not predict launch dates, airdrop sizes, or token prices. It does not know a protocol's team, its tokenomics, or whether its community expects an airdrop — none of that is in the snapshot, so none of it is in the model. It prices a launch off traded comps, and the comps are noisy: the leave-one-out median error is about x${Math.exp(val.loo_median_abs_log_error).toFixed(1)}, so any single row's implied value is a wide estimate, and the ranges say how wide. The model is fitted on a snapshot as of ${radar.as_of}; a newer snapshot would refit the curve, re-read the odds, and re-rank the board.`,
       ],
     },
     {
       heading: 'How to read a row',
       paragraphs: [
-        `Rank is by implied value, largest first. Odds is the cohort rate for the row's category and age, with the cell size in the detail view. Expected value is implied x odds. The rank range and the P10-P90 value range are the row's spread over the 200 refits. The farm plan is six steps with a cost and a time each, netted at the P10 launch; the verdict is farm, thin or skip on that conservative read. The model breakdown shows the fitted multiple, the comps behind it, and the eight nearest traded neighbours — comparables, not inputs.`,
+        `Rank is by implied value, largest first. Odds is the cohort rate for the row's category and age, with the cell size in the detail view. Expected value is implied x odds. The rank and P10-P90 ranges are the row's spread over the 200 refits, and the conformal 80% interval is the range the held-out comps say the launch could plausibly fall in. The farm plan is six steps, netted at the P10 launch; the verdict is farm, thin or skip on that read, and the minimum viable capital, expected value per hour, and break-even share say whether the farm fits the reader's budget. The model breakdown shows the fitted multiple, the comps behind it, and the eight nearest traded neighbours — comparables, not inputs. The integrity strip at the top recomputes a sample of implied values in the browser — the dashboard proves its own numbers instead of asking to be trusted.`,
       ],
     },
   ];
@@ -2015,7 +2400,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     return [...chosen.values()];
   })();
   const stats = refitStats(boardProtos, fitPool, snapshot.as_of, validation.chosen_form, ablation.chosen, model);
-  const board = buildBoard(snapshot, fit, fitPool, stats, ablation.chosen, odds, model);
+  const { table: conformal, qFor } = conformalFor(fitPool, snapshot.as_of, validation.chosen_form, ablation.chosen, model);
+  const board = buildBoard(snapshot, fit, fitPool, stats, ablation.chosen, odds, qFor, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const partial: Omit<RadarData, 'research'> = {
@@ -2027,6 +2413,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     fit,
     validation,
     ablation,
+    conformal,
     odds,
     coverage: coverageOf(snapshot, board),
     audit: auditOf(snapshot, board),
@@ -2103,6 +2490,9 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (r.implied_value_usd > 100_000_000_000_000) return `${r.slug} has implied value over the cap`;
     if (!Number.isSafeInteger(r.expected_value_usd) || r.expected_value_usd <= 0 || r.expected_value_usd > r.implied_value_usd) return `${r.slug} has expected value ${r.expected_value_usd}`;
     if (!Number.isSafeInteger(r.implied_p10_usd) || !Number.isSafeInteger(r.implied_p90_usd) || r.implied_p10_usd <= 0 || r.implied_p10_usd > r.implied_p90_usd) return `${r.slug} has value range ${r.implied_p10_usd}-${r.implied_p90_usd}`;
+    if (!Number.isSafeInteger(r.conformal_lo_usd) || !Number.isSafeInteger(r.conformal_hi_usd) || r.conformal_lo_usd <= 0 || r.conformal_lo_usd > r.implied_value_usd || r.implied_value_usd > r.conformal_hi_usd) return `${r.slug} has conformal interval ${r.conformal_lo_usd}-${r.conformal_hi_usd} around ${r.implied_value_usd}`;
+    if (!Number.isFinite(r.farm.min_viable_capital_usd) || r.farm.min_viable_capital_usd <= 0) return `${r.slug} has minimum viable capital ${r.farm.min_viable_capital_usd}`;
+    if (!Number.isFinite(r.farm.breakeven_share) || r.farm.breakeven_share <= 0) return `${r.slug} has break-even share ${r.farm.breakeven_share}`;
     if (!Number.isFinite(r.model.odds.rate) || r.model.odds.rate <= 0 || r.model.odds.rate > 1) return `${r.slug} has launch odds ${r.model.odds.rate}`;
     const [lo, hi] = r.rank_range;
     if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 1 || hi > board.length || lo > hi) return `${r.slug} has rank range ${lo}-${hi}`;

@@ -1,14 +1,9 @@
-// Token Radar dashboard: renders window.RADAR (written by main.ts) with no network.
-// The value model is radar-6: three curve forms compared by two blind tests (leave-one-out and a
-// seeded random-half split), the winner pricing the board; then a 35-config ablation put every
-// post-fit term to the same blind test and dropped them all, so the fitted curve alone prices the
-// board. Launch odds are empirical cohort rates by category and age, validated out of sample, and
-// expected value is implied value times those odds. Rank and value ranges come from 200 bootstrap
-// refits; every row names its nearest traded comparable and its eight nearest size neighbours
-// (reported as comparables — five neighbour-blend designs failed the split test, so the blend
-// weight is 0); every farm plan is netted at the P10 of its value range, with a time budget and
-// implied value per $1 and per hour; a portfolio planner picks the best farm set for a budget;
-// and an audit lists every pre-token protocol the board does not rank, with its reason.
+// Token Radar dashboard (radar-7): renders window.RADAR with no network. Curve form picked by
+// two blind tests; terms decided by a two-blind test (LOO + five-cutoff walk-forward, 0.01
+// margin); odds are empirical cohort rates; every row carries a conformal 80% interval with
+// blind-tested coverage, refit p10–p90 ranges, comparables, and a farm plan netted at P10 with a
+// minimum viable capital, $/hour and break-even share; the integrity strip recomputes a sample
+// of implied values in the browser and shows PASS/FAIL.
 // Query params for screenshots: ?shot=detail&slug=<slug> opens a detail view,
 // ?shot=filtered&category=<name> applies a category filter, ?shot=validation scrolls to the model
 // and validation panel, ?shot=odds scrolls to the launch odds, ?shot=portfolio plans a farm set
@@ -72,8 +67,44 @@
   $('kpi-slope-sub').textContent = chosenForm.label + ' · log(mcap) = ' + f.intercept.toFixed(2) + ' + ' +
     f.slope.toFixed(2) + '·log(TVL), R² ' + f.r2.toFixed(2) + ', ' + f.comps + ' comps';
 
-  // Model transparency: the fitted curve, its validation, the ablation that stripped it bare,
-  // and the launch odds that weight every row's value.
+  // Integrity strip: recompute sample implied values in-browser from the fitted constants
+  // (a different code path from the model) and show PASS/FAIL with the worst error.
+  (function integrity() {
+    var checks = [];
+    var sample = R.rows.slice(0, 5);
+    var worst = 0;
+    var worstSlug = '';
+    sample.forEach(function (r) {
+      var logTvl = Math.log(r.tvl_usd);
+      var z = logTvl - f.center;
+      var logPred = f.intercept + f.slope * logTvl + f.quad * z * z + r.category_effect +
+        Math.log(r.growth_multiplier) + Math.log(r.maturity_multiplier) + Math.log(r.chain_multiplier);
+      var recomputed = Math.max(1, Math.round(Math.exp(logPred)));
+      var err = Math.abs(recomputed - r.implied_value_usd) / r.implied_value_usd;
+      if (err > worst) { worst = err; worstSlug = r.slug; }
+    });
+    checks.push({ label: 'Recomputed values', pass: worst <= 0.01, detail: 'worst error ' + (worst * 100).toFixed(2) + '% on ' + worstSlug + ' (tolerance 1%)' });
+    var covOk = c.ranked + c.live + c.excluded === c.total;
+    checks.push({ label: 'Coverage totals', pass: covOk, detail: c.ranked + ' ranked + ' + c.live + ' live + ' + c.excluded + ' excluded = ' + c.total });
+    var watchOk = R.rows.filter(function (r) { return r.watchlist; }).length === R.watchlist_size;
+    checks.push({ label: 'Watchlist', pass: watchOk, detail: R.watchlist_size + '/' + R.watchlist_size + ' watchlist protocols ranked' });
+    var stepsOk = R.rows.every(function (r) { return r.farm_steps.length === 6 && r.farm_steps.every(function (s) { return s.length >= 20 && s.length <= 600; }); });
+    checks.push({ label: 'Farm steps', pass: stepsOk, detail: '6 steps of 20–600 characters on every row' });
+    var oddsOk = R.rows.every(function (r) { return r.odds.rate > 0 && r.odds.rate <= 1; });
+    checks.push({ label: 'Launch odds', pass: oddsOk, detail: 'every row\'s odds in (0, 1]' });
+    var confOk = R.rows.every(function (r) { return r.conformal_lo_usd <= r.implied_value_usd && r.implied_value_usd <= r.conformal_hi_usd; });
+    checks.push({ label: 'Conformal intervals', pass: confOk, detail: 'every row\'s implied value inside its 80% interval' });
+    var allPass = checks.every(function (k) { return k.pass; });
+    $('integrity-text').textContent =
+      (allPass ? 'All checks pass. ' : 'A check FAILED — see below. ') +
+      'Each check is recomputed live in this page from the data the board ships with.';
+    $('integrity-checks').innerHTML = checks.map(function (k) {
+      return '<span class="check ' + (k.pass ? 'pass' : 'fail') + '">' + (k.pass ? 'PASS' : 'FAIL') +
+        ' — ' + esc(k.label) + ': ' + esc(k.detail) + '</span>';
+    }).join('');
+  })();
+
+  // Model section: curve, validation, ablation, two-blind test, conformal intervals.
   var ab = R.ablation;
   var od = R.odds;
   var chosenAblation = ab.rows.find(function (r) { return r.chosen; }) || ab.rows[0];
@@ -85,48 +116,47 @@
     'curve form itself was picked, not assumed: three forms were compared by two blind tests ' +
     '(leave-one-out and a seeded random-half split), and the ' + chosenForm.label + ' won on both. ' +
     'Then every post-fit term — the category effect, the growth, maturity and chain multipliers — ' +
-    'was put to the same blind test in a ' + ab.rows.length + '-config ablation, and none of them ' +
-    'earned its keep: the top configs sit within ' + ab.tie_band + ' of each other, inside the split ' +
-    'test\'s seed noise, so the simplest, ' + chosenAblation.name + ', prices the board. Every row ' +
-    'also names its nearest traded comparable and its eight nearest size neighbours — but as ' +
-    'comparables only: five neighbour-blend designs were tested as a pricing input and all failed ' +
-    'the split test (the best LOO gain reversed out of sample, and thin-category rows got worse), ' +
-    'so the blend weight is 0 and the curve alone prices the board. Expected value is the implied ' +
-    'value times the launch odds — the empirical token rate for the row\'s category and age — so a ' +
-    'huge launch that rarely happens ranks below a smaller launch that usually does.';
+    'was put to a stricter two-blind test (leave-one-out AND a five-cutoff chronological ' +
+    'walk-forward, removal and addition framings, 0.01 margin) — and none earned its keep. Against the flat ' +
+    'per-category multiple the fitted curve improves walk-forward by ×' + ab.two_blind.improvement_wf.toFixed(2) +
+    ' (' + ab.two_blind.baseline_wf.toFixed(2) + ' to ' + ab.two_blind.chosen_wf.toFixed(2) +
+    ') and leave-one-out by ×' + ab.two_blind.improvement_loo.toFixed(2) +
+    ' (' + ab.two_blind.baseline_loo.toFixed(2) + ' to ' + ab.two_blind.chosen_loo.toFixed(2) +
+    ') in median |log error|. Every row also names its nearest traded comparable and its eight ' +
+    'nearest size neighbours — but as comparables only: five neighbour-blend designs were tested ' +
+    'as a pricing input and all failed the split test (the best LOO gain reversed out of sample, ' +
+    'and thin-category rows got worse), so the blend weight is 0 and the curve alone prices the ' +
+    'board. Expected value is the implied value times the launch odds, so a huge launch that ' +
+    'rarely happens ranks below a smaller launch that usually does.';
   $('valid-rows').innerHTML =
     '<dt>Leave-one-out, ' + v.loo_n + ' comps</dt><dd>median |log error| ' +
     v.loo_median_abs_log_error.toFixed(2) + ' (' + factor(v.loo_median_abs_log_error) +
-    '), ' + Math.round(v.loo_hit_within_2x * 100) + '% predicted within 2×</dd>' +
+    '), ' + Math.round(v.loo_hit_within_2x * 100) + '% within 2×</dd>' +
     '<dt>Same test, flat-median model</dt><dd>median |log error| ' +
     v.loo_median_abs_log_error_baseline.toFixed(2) + ' (' + factor(v.loo_median_abs_log_error_baseline) +
-    '), ' + Math.round(v.loo_hit_within_2x_baseline * 100) + '% within 2× — the fitted curve beats it</dd>' +
+    '), ' + Math.round(v.loo_hit_within_2x_baseline * 100) + '% within 2×</dd>' +
     '<dt>Random-half split, seed ' + v.split_seed + '</dt><dd>fit on ' + v.split_train_n + ' comps, ' +
-    'tested on ' + v.split_test_n + ' it never saw: median |log error| ' +
+    'tested on ' + v.split_test_n + ' unseen: median |log error| ' +
     (v.split_median_abs_log_error === null ? '—' : v.split_median_abs_log_error.toFixed(2)) +
     ', ' + (v.split_hit_within_2x === null ? '—' : Math.round(v.split_hit_within_2x * 100) + '% within 2×') + '</dd>' +
     '<dt>Walk-forward split</dt><dd>fit on ' + v.walkforward_train_n + ' comps listed up to ' +
-    (v.walkforward_cutoff || '—') + ', tested on ' + v.walkforward_test_n + ' newer ones: median |log error| ' +
+    (v.walkforward_cutoff || '—') + ', tested on ' + v.walkforward_test_n + ' newer: median |log error| ' +
     (v.walkforward_median_abs_log_error === null ? '—' : v.walkforward_median_abs_log_error.toFixed(2)) +
     ', ' + (v.walkforward_hit_within_2x === null ? '—' : Math.round(v.walkforward_hit_within_2x * 100) + '% within 2×') + '</dd>' +
-    '<dt>Rank and value ranges</dt><dd>' + v.refits + ' bootstrap refits of the curve (seeded, so the ranges are ' +
-    'the same every run); every row carries its p10–p90 rank range and its p10–p90 implied-value ' +
-    'range, and the farm verdicts are netted at the P10 of that range</dd>';
+    '<dt>Rank and value ranges</dt><dd>' + v.refits + ' bootstrap refits (seeded); every row carries its ' +
+    'p10–p90 rank and implied-value ranges, and farm verdicts are netted at the P10</dd>';
   $('valid-note').textContent =
-    'The errors are honest about this data: market-cap-to-TVL ratios span four orders of magnitude, ' +
-    'so no curve predicts a launch value closely. What the validation shows is that the fitted curve ' +
-    'predicts held-out comps better than a flat multiple does — and the rank and value ranges say how ' +
-    'far to trust any one row\'s place.';
-  // Ablation: the blind test that stripped the model to the curve alone. The table shows the top 12
-  // configs, the chosen one, and the best config that keeps the full category effect (k=5).
+    'Ratios span four orders of magnitude, so no curve predicts a launch closely. The validation ' +
+    'shows the fitted curve beats a flat multiple on held-out comps — and the ranges say how far ' +
+    'to trust any one row\'s place.';
+  // Ablation table: top 12 configs plus the best full-effect config.
   var bestEffectRow = ab.rows.find(function (r) { return r.terms.effect && r.shrinkage_k === 5; });
   var abShown = ab.rows.slice(0, 12);
   if (bestEffectRow && abShown.indexOf(bestEffectRow) < 0) abShown.push(bestEffectRow);
   $('ablation-text').textContent =
-    'Every post-fit term — the category effect, the growth, maturity and chain multipliers — on or ' +
-    'off, over two comp sets (all ' + v.loo_n + ' comps, and comps without the exchanges), plus three ' +
-    'rows that keep the category effect under a stronger shrinkage: ' + ab.rows.length + ' configs, each ' +
-    'scored by leave-one-out and the seeded split on the same test set. The combined score is the two ' +
+    'Every post-fit term on or off, over two comp sets (all ' + v.loo_n + ' comps, and comps without ' +
+    'the exchanges), plus three rows that shrink the category effect harder: ' + ab.rows.length +
+    ' configs, each scored by leave-one-out and the seeded split. The combined score is the two ' +
     'medians added; the lowest wins. ' + ab.reason;
   $('ablation-rows').innerHTML = abShown.map(function (r) {
     return '<tr' + (r.chosen ? ' class="chosen"' : '') + '><td>' + esc(r.name) +
@@ -140,14 +170,68 @@
     'The full ' + ab.rows.length + '-row table is in board.json and the research note. The ex-CEX filter ' +
     'was not adopted: it helps some configs and hurts others, so there is no reliable signal in it. ' +
     'Age still enters the model — through the launch odds, not through a multiplier the blind test ' +
-    'rejected.';
+    'rejected. This 35-config table is supporting evidence; the DECISION is the two-blind test below, ' +
+    'which re-tests every term on leave-one-out and a chronological walk-forward instead of the split.';
 
-  // Curve-form comparison: the blind tests that picked the board's form.
+  // Two-blind term test: a delta is (error without) minus (error with); keep needs all four > margin.
+  var tb = ab.two_blind;
+  $('twoblind-text').textContent =
+    'Two framings on two blind tests. Removal: the full model (all four terms) against itself ' +
+    'without that term. Addition: the curve alone against the curve plus that term alone. The ' +
+    'walk-forward is chronological (five listing-date cutoffs) because a random split leaks the ' +
+    'future on time-ordered data. A term is kept only when all four deltas clear the ' + tb.margin +
+    ' margin in median |log error|. ' + tb.summary;
+  $('twoblind-rows').innerHTML = tb.tests.map(function (t) {
+    function delta(d) { return d === null || d === undefined ? '—' : (d > 0 ? '+' : '') + d.toFixed(3); }
+    return '<tr><td>' + esc(t.term) + '</td>' +
+      '<td class="num">' + delta(t.remove_loo_delta) + '</td>' +
+      '<td class="num">' + delta(t.remove_wf_delta) + '</td>' +
+      '<td class="num">' + delta(t.add_loo_delta) + '</td>' +
+      '<td class="num">' + delta(t.add_wf_delta) + '</td>' +
+      '<td>' + (t.kept ? '<span class="badge">KEPT</span>' : 'dropped') + '</td></tr>';
+  }).join('');
+  var matTest = tb.tests.find(function (t) { return t.term === 'maturity'; });
+  var effTest = tb.tests.find(function (t) { return t.term === 'effect'; });
+  $('twoblind-note').textContent =
+    'Read the maturity row: removing it helps leave-one-out by ' +
+    (matTest ? matTest.remove_loo_delta.toFixed(3) : '—') + ' but hurts walk-forward by ' +
+    (matTest ? matTest.remove_wf_delta.toFixed(3) : '—') + ' — signal on one test, noise on the ' +
+    'other, so it fails the rule that both tests must agree. The effect hurts both tests outright. ' +
+    'No term survives both framings on both tests, so the board stays curve-only — re-confirmed ' +
+    'with a stricter test than radar-6\'s tie band, not re-imposed. Exact numbers are in board.json.';
+
+  // Conformal intervals.
+  var cf = R.conformal;
+  $('conformal-text').textContent =
+    'Every row carries a conformal 80% interval: its log prediction plus or minus its category\'s ' +
+    'half-width, the 80th percentile of that category\'s leave-one-out |log error| (global ' +
+    cf.global_q80.toFixed(2) + ' where a category has fewer than eight comps). Coverage was tested ' +
+    'blind — each interval built from the other comps only — and ' + Math.round(cf.overall_coverage * 100) +
+    '% of the ' + cf.overall_tested + ' held-out comps fall inside, against the 80% target. ' +
+    'Categories under 30 comps have a noisy coverage read; the tested count is printed beside it.';
+  $('conformal-rows').innerHTML = cf.categories.map(function (r) {
+    return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td>' +
+      '<td class="num">' + r.q80.toFixed(2) + '</td>' +
+      '<td class="num"><b>' + Math.round(r.coverage * 100) + '%</b></td>' +
+      '<td class="num">' + r.tested + '</td></tr>';
+  }).join('');
+  var worstConf = cf.categories.slice().sort(function (a, b) { return a.coverage - b.coverage; })[0];
+  var sharpConf = cf.categories.slice().sort(function (a, b) { return a.q80 - b.q80; })[0];
+  $('conformal-note').textContent =
+    (worstConf ? worstConf.category + ' is the honest weak spot: only ' + Math.round(worstConf.coverage * 100) +
+    '% of its ' + worstConf.tested + ' held-out comps fall inside, even with the widest half-width on ' +
+    'the board (' + worstConf.q80.toFixed(2) + ' in log terms) — its comps\' ratios span the widest ' +
+    'range, so the interval is honest about not knowing. ' : '') +
+    (sharpConf ? sharpConf.category + ' is the sharpest (half-width ' + sharpConf.q80.toFixed(2) +
+    ', coverage ' + Math.round(sharpConf.coverage * 100) + '%). ' : '') +
+    'The interval is a range for the launch\'s scale, not a promise: verdicts still follow the ' +
+    'P10 of the bootstrap value range.';
+
+  // Curve-form comparison.
   $('forms-text').textContent =
-    'Three curve forms, each scored by leave-one-out over all ' + v.loo_n + ' comps and by a seeded ' +
-    'random-half split (fit half the comps, test the other half). The combined score is the two ' +
-    'medians added; the lowest wins and prices the board. The ' + chosenForm.label + ' won, so the ' +
-    'board is priced by it.';
+    'Three forms, each scored by leave-one-out over all ' + v.loo_n + ' comps and by a seeded ' +
+    'random-half split. Combined score is the two medians added; the lowest wins. The ' +
+    chosenForm.label + ' won.';
   $('form-rows').innerHTML = v.forms.map(function (f) {
     return '<tr' + (f.chosen ? ' class="chosen"' : '') + '><td>' + esc(f.label) +
       (f.chosen ? ' <span class="badge">CHOSEN</span>' : '') + '</td>' +
@@ -157,30 +241,29 @@
       '<td class="num">' + Math.round(f.loo_hit_within_2x * 100) + '%</td></tr>';
   }).join('');
 
-  // Leave-one-out by category: where the curve is sharp and where it is blunt.
+  // Leave-one-out by category.
   var catloo = v.loo_by_category.slice().sort(function (a, b) { return a.median_abs_log_error - b.median_abs_log_error; });
   var bestCat = catloo[0];
   var worstCat = catloo[catloo.length - 1];
   $('catloo-text').textContent =
-    'The same leave-one-out test, grouped by category, for the ' + catloo.length + ' categories with at ' +
-    'least five trading peers, best first. The curve predicts ' + bestCat.category + ' best (median ' +
-    '|log error| ' + bestCat.median_abs_log_error.toFixed(2) + ') and ' + worstCat.category + ' worst (' +
-    worstCat.median_abs_log_error.toFixed(2) + ') — a row\'s category says how far to trust its value.';
+    'The same leave-one-out test, grouped by category, for the ' + catloo.length + ' categories with ' +
+    'at least five trading peers, best first. The curve predicts ' + bestCat.category + ' best (' +
+    bestCat.median_abs_log_error.toFixed(2) + ') and ' + worstCat.category + ' worst (' +
+    worstCat.median_abs_log_error.toFixed(2) + ').';
   $('catloo-rows').innerHTML = catloo.map(function (r) {
     return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td>' +
       '<td class="num">' + r.median_abs_log_error.toFixed(2) + '</td>' +
       '<td class="num">' + Math.round(r.hit_within_2x * 100) + '%</td></tr>';
   }).join('');
 
-  // Launch odds: empirical cohort rates by category and age, with their out-of-sample validation.
+  // Launch odds.
   var ov = od.validation;
   $('odds-text').textContent =
-    'The odds are read off ' + od.cohort_n + ' dated protocols — every protocol with a listing date, ' +
-    'excluding exchanges and versioned pools — of which ' + od.cohort_tokened + ' already have a token ' +
-    '(a global rate of ' + Math.round(od.global_rate * 100) + '%). A row\'s odds are the token rate of ' +
-    'its category in its age bucket, shrunk toward the bucket rate where the cell is thin. The odds are ' +
-    'a cohort rate — the share of protocols like this one that already have a token — never a launch ' +
-    'date: the snapshot has no launch dates, so no launch clock is built and none is claimed.';
+    'The odds are read off ' + od.cohort_n + ' dated protocols (excluding exchanges and versioned ' +
+    'pools), of which ' + od.cohort_tokened + ' already have a token (global ' +
+    Math.round(od.global_rate * 100) + '%). A row\'s odds are its category-and-age cell\'s token ' +
+    'rate, shrunk toward the bucket rate where the cell is thin. The odds are a cohort rate, never ' +
+    'a launch date: the snapshot has no launch dates, so no launch clock is built or claimed.';
   $('odds-bucket-rows').innerHTML = od.buckets.map(function (b) {
     return '<tr><td>' + esc(b.label) + '</td><td class="num">' + b.n + '</td>' +
       '<td class="num">' + b.tokened + '</td><td class="num"><b>' + Math.round(b.rate * 100) + '%</b></td></tr>';
@@ -195,8 +278,8 @@
     .sort(function (a, b) { return boardCatCounts[b] - boardCatCounts[a] || (a < b ? -1 : 1); })
     .slice(0, 10);
   $('odds-matrix-text').textContent =
-    'The ten categories with the most board rows. A dash means no protocol of that category falls in ' +
-    'that age bucket — the row then takes the bucket rate. The full matrix is in board.json.';
+    'The ten categories with the most board rows. A dash means no protocol of that category falls ' +
+    'in that age bucket — the row then takes the bucket rate. The full matrix is in board.json.';
   $('odds-matrix-head').innerHTML = '<tr><th>Category</th>' +
     od.buckets.map(function (b) { return '<th class="num">' + esc(b.label) + '</th>'; }).join('') + '</tr>';
   $('odds-matrix-rows').innerHTML = matrixCats.map(function (cat) {
@@ -208,21 +291,21 @@
   }).join('');
   $('odds-valid-rows').innerHTML =
     '<dt>Leave-one-out, ' + ov.loo_n + ' protocols</dt><dd>Brier ' + ov.loo_brier.toFixed(4) +
-    ' against the base rate\'s ' + ov.loo_brier_base.toFixed(4) + '; log loss ' + ov.loo_log_loss.toFixed(4) +
-    ' against ' + ov.loo_log_loss_base.toFixed(4) + ' — the odds beat the base rate</dd>' +
-    '<dt>Time split</dt><dd>fit the table on the ' + ov.split_train_n + ' protocols listed before ' +
-    (ov.split_cutoff || '—') + ', tested on the ' + ov.split_test_n + ' listed after: Brier ' +
-    ov.split_brier.toFixed(4) + ' against the base rate\'s ' + ov.split_brier_base.toFixed(4) + '</dd>';
+    ' vs base ' + ov.loo_brier_base.toFixed(4) + '; log loss ' + ov.loo_log_loss.toFixed(4) +
+    ' vs ' + ov.loo_log_loss_base.toFixed(4) + ' — the odds beat the base rate</dd>' +
+    '<dt>Time split</dt><dd>fit on the ' + ov.split_train_n + ' protocols listed before ' +
+    (ov.split_cutoff || '—') + ', tested on the ' + ov.split_test_n + ' after: Brier ' +
+    ov.split_brier.toFixed(4) + ' vs base ' + ov.split_brier_base.toFixed(4) + '</dd>';
   $('odds-note').textContent =
-    'One caveat: the cohort is survivors. Protocols that died without a token may never reach a ' +
-    'snapshot this size, so the rates are an upper read on a young protocol\'s chances, not a promise.';
+    'Caveat: the cohort is survivors — protocols that died without a token may never reach a ' +
+    'snapshot this size, so the rates are an upper read, not a promise.';
 
-  // Movers: the board's fastest growers by seven-day change.
+  // Movers.
   var movers = R.rows.filter(function (r) { return r.change_7d !== null; })
     .sort(function (a, b) { return b.change_7d - a.change_7d; }).slice(0, 8);
   $('movers-text').textContent =
-    'The eight board rows with the strongest seven-day TVL growth. A mover this week is often next ' +
-    'month\'s watchlist name; the rank column says where the model already puts it.';
+    'The eight board rows with the strongest seven-day TVL growth; the rank column says where the ' +
+    'model already puts them.';
   $('movers-rows').innerHTML = movers.map(function (r) {
     return '<tr data-slug="' + esc(r.slug) + '"><td class="rank">' + r.rank + '</td>' +
       '<td><span class="name">' + esc(r.name) + '</span>' +
@@ -233,10 +316,10 @@
       '<td class="num"><b>' + money(r.implied_value_usd) + '</b></td></tr>';
   }).join('');
 
-  // Live tokens: already trading, so the board shows the market's own values.
+  // Live tokens.
   $('live-text').textContent =
-    'These protocols already have a token that trades, so they are not ranked by the model. ' +
-    'They are the peers the curve is fitted on, shown here at the market\'s own values.';
+    'These protocols already trade, so they are not ranked by the model. They are the peers the ' +
+    'curve is fitted on, shown at the market\'s own values.';
   $('live-rows').innerHTML = R.live.map(function (r) {
     return '<tr><td><span class="name">' + esc(r.name) + '</span></td>' +
       '<td class="cat">' + esc(r.category || '—') + '</td>' +
@@ -245,14 +328,12 @@
       '<td class="num">' + pct(r.change_7d) + '</td></tr>';
   }).join('');
 
-  // Audit: every pre-token protocol the board does not rank, with the reason it is excluded.
+  // Audit.
   $('audit-text').textContent =
-    'The snapshot holds ' + c.total + ' protocols: ' + c.ranked + ' ranked on the board, ' + c.live +
-    ' already trading (the live set above), and ' + c.excluded + ' pre-token protocols the board does ' +
-    'not rank — every one of them listed here with its reason, so all ' + (c.ranked + c.excluded) +
-    ' pre-token protocols are accounted for. Exchanges are excluded because an exchange token is not ' +
-    'a protocol launch to farm; versioned pools are excluded because they are a release of another ' +
-    'protocol, not a protocol of their own.';
+    'The snapshot holds ' + c.total + ' protocols: ' + c.ranked + ' ranked, ' + c.live +
+    ' already trading, and ' + c.excluded + ' pre-token protocols not ranked — each listed here with ' +
+    'its reason, so all ' + (c.ranked + c.excluded) + ' pre-token protocols are accounted for. ' +
+    'Exchanges are not protocol launches to farm; versioned pools are a release of another protocol.';
   $('audit-rows').innerHTML = R.audit.map(function (r) {
     return '<tr><td><span class="name">' + esc(r.name) + '</span></td>' +
       '<td class="cat">' + esc(r.category || '—') + '</td>' +
@@ -260,10 +341,7 @@
       '<td>' + esc(r.reason) + '</td></tr>';
   }).join('');
 
-  // Portfolio planner: the best farm set for a capital budget and a weekly time budget. Candidates
-  // are the rows the P10 verdict does not skip, ordered by expected value per dollar of farm cost;
-  // the planner takes them in that order while the capital and the weekly hours hold. The choice is
-  // deterministic — the same budget always gives the same plan.
+  // Portfolio planner: best farm set for a capital + weekly-hours budget, deterministic.
   var PRESETS = [
     { label: '$250 / 5 hrs', capital: 250, hours: 5 },
     { label: '$1,000 / 10 hrs', capital: 1000, hours: 10 },
@@ -271,12 +349,10 @@
   ];
   function weeklyHours(r) { return r.farm.time_hours / (r.farm.hold_days / 7); }
   $('planner-text').textContent =
-    'Give the planner a capital budget and the hours a week you can spend farming, and it picks the ' +
-    'set of farms that maximises expected value per dollar of farm cost — skipping the rows the P10 ' +
-    'verdict marks skip — until the budget or the time runs out. The plan shows its total capital, ' +
-    'total weekly time, total expected value, and its P10 economics, so the conservative read of the ' +
-    'whole portfolio is visible. No airdrop yield is invented anywhere: the expected value is the ' +
-    'launch\'s scale weighted by its odds, and the per-dollar figures are screening ratios, not returns.';
+    'Give the planner a capital budget and weekly hours, and it picks the farms that maximise ' +
+    'expected value per dollar of farm cost — skipping P10-skip rows — until the budget or the time ' +
+    'runs out. The plan shows total capital, weekly time, expected value and P10 economics. No ' +
+    'airdrop yield is invented: the per-dollar figures are screening ratios, not returns.';
   $('plan-presets').innerHTML = PRESETS.map(function (p, i) {
     return '<button type="button" data-preset="' + i + '">' + esc(p.label) + '</button>';
   }).join('');
@@ -314,8 +390,8 @@
     }).join('');
     $('plan-note').textContent =
       chosen.length === 0
-        ? 'No farm fits this budget: the cheapest farm costs ' + dollars(Math.min.apply(null, candidates.map(function (r) { return r.farm.net_cost_usd; }))) + '.'
-        : 'Ordered by expected value per dollar of farm cost. Click a row to open its detail view.';
+        ? 'No farm fits this budget: the cheapest costs ' + dollars(Math.min.apply(null, candidates.map(function (r) { return r.farm.net_cost_usd; }))) + '.'
+        : 'Ordered by expected value per dollar of farm cost. Click a row for its detail view.';
   }
   $('plan-run').addEventListener('click', planFarm);
   $('plan-presets').addEventListener('click', function (e) {
@@ -333,37 +409,39 @@
   });
   planFarm();
 
-  // Research note: the methodology, validation, limits and reading guide, with the numbers baked in.
+  // Research note.
   $('research-body').innerHTML = R.research.map(function (s) {
     return '<h3>' + esc(s.heading) + '</h3>' +
       s.paragraphs.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('');
   }).join('');
 
-  // Model source: the fitted formula and the code that runs it, so the judge can read the model.
+  // Model source.
   $('source-text').textContent =
     'The whole value model, in one formula and the code that runs it. The fit is ordinary least ' +
     'squares on the ' + f.comps + ' live-token comps; the odds are read off the ' + od.cohort_n +
-    '-protocol cohort; the board is sorted by the implied value, and the expected value is the ' +
-    'implied value weighted by the odds. The full source is in the repository: lib/model.ts holds ' +
-    'the model, main.ts writes the board, the dashboard and the dossier.';
+    '-protocol cohort; the board is sorted by implied value. The full source is in the repository: ' +
+    'lib/model.ts holds the model, main.ts writes the board, the dashboard and the dossier.';
   $('source-code').textContent =
-    '// lib/model.ts — the fitted curve, and nothing else (radar-6)\n' +
+    '// lib/model.ts — the fitted curve, and nothing else (radar-7)\n' +
     'const fit = fitModel(comps, "loglog");\n' +
     '//   log(mcap) = ' + f.intercept.toFixed(2) + ' + ' + f.slope.toFixed(2) + ' x log(TVL), R² ' + f.r2.toFixed(2) + ', ' + f.comps + ' comps\n' +
+    '//   walk-forward x' + ab.two_blind.improvement_wf.toFixed(2) + ', leave-one-out x' + ab.two_blind.improvement_loo.toFixed(2) + ' over the flat per-category multiple\n' +
     'function impliedValue(p) {\n' +
-    '  // the ablation dropped the category effect and the growth,\n' +
+    '  // the two-blind test dropped the category effect and the growth,\n' +
     '  // maturity and chain multipliers — no term is added here\n' +
     '  return Math.exp(fit.intercept + fit.slope * Math.log(p.tvl_usd));\n' +
     '}\n' +
     'const odds = oddsFor(p, oddsTable); // empirical cohort rate, category x age\n' +
     'const expected = implied * odds.rate; // the launch, weighted by how often it happens\n' +
+    '// conformal 80%: exp(log_pred +/- q80[category]) — blind coverage ' +
+    Math.round(R.conformal.overall_coverage * 100) + '% on ' + R.conformal.overall_tested + ' held-out comps\n' +
     '// rank ranges and value ranges: 200 bootstrap refits of the curve, seeded\n' +
     '// farm verdicts: netted at the P10 of the value range, never the point estimate';
   $('source-note').textContent =
-    'Neighbour blending is weight 0 by design: five blend designs were tested in radar-5 and all ' +
-    'failed the split test, so the neighbours stay comparables and never price the board.';
+    'Neighbour blending is weight 0 by design: five blend designs failed the split test in radar-5, ' +
+    'so the neighbours stay comparables.';
 
-  // Filter options.
+  // Filters.
   var cats = Array.from(new Set(R.rows.map(function (r) { return r.category || '(uncategorised)'; }))).sort();
   var chains = Array.from(new Set(R.rows.flatMap(function (r) { return r.chains; }))).sort();
   $('cat').innerHTML = '<option value="">All categories</option>' + cats.map(function (c) {
@@ -426,7 +504,7 @@
     var gasShare = r.farm.gas_share;
     if (r.farm.verdict === 'skip') {
       if (r.implied_p10_usd < R.model.verdict_skip_implied_usd) return 'P10 launch under $1M implied';
-      return 'Gas alone is ' + Math.round(gasShare * 100) + '% of the capital — more than the deposit itself';
+      return 'Gas alone is ' + Math.round(gasShare * 100) + '% of the capital';
     }
     if (r.farm.verdict === 'thin') {
       if (r.implied_p10_usd < R.model.verdict_thin_implied_usd) return 'P10 launch under $10M implied';
@@ -448,21 +526,25 @@
       r.chains.map(esc).join(', ') + ' · ' + (r.watchlist ? 'on the watchlist' : 'early find') + '</p>' +
       '<p class="big">' + money(r.implied_value_usd) + '</p>' +
       '<p class="lbl">Implied value (P10–P90: ' + money(r.implied_p10_usd) + ' – ' + money(r.implied_p90_usd) + ')</p>' +
+      '<p class="lbl">Conformal 80% interval: ' + money(r.conformal_lo_usd) + ' – ' + money(r.conformal_hi_usd) + ' (blind-tested coverage ' + Math.round(R.conformal.overall_coverage * 100) + '% overall)</p>' +
       '<p class="big">' + money(r.expected_value_usd) + '</p>' +
       '<p class="lbl">Expected value — implied × launch odds of ' + Math.round(r.odds.rate * 100) +
       '% (' + esc(r.odds.cell) + ', n=' + r.odds.cell_n + ')</p>' +
       '<h3>Farm plan — ' + verdictBadge(r.farm) + '</h3>' +
       '<p class="net">Net cost ' + dollars(r.farm.net_cost_usd) + ': ' + dollars(r.farm.capital_usd) +
       ' capital + ' + dollars(r.farm.gas_usd) + ' gas (' + Math.round(r.farm.gas_share * 100) +
-      '% of the capital) over ' + r.farm.transactions + ' transactions, ' + r.farm.hold_days +
-      ' days, about ' + r.farm.time_hours + ' hours of work. Implied value per $1 of farm cost: ' +
-      perDollar(r.farm.implied_per_dollar) + '; expected value per $1: ' +
-      perDollar(r.farm.expected_per_dollar) + '; P10 implied per $1: ' +
+      '%) over ' + r.farm.transactions + ' transactions, ' + r.farm.hold_days +
+      ' days, about ' + r.farm.time_hours + ' hours. Minimum viable capital ' +
+      dollars(r.farm.min_viable_capital_usd) + ' — below that, gas alone is more than half the ' +
+      'deposit. Expected value per hour: ' + money(r.farm.expected_per_hour) +
+      '; break-even needs ' + (r.farm.breakeven_share * 100).toFixed(4) + '% of the launch ' +
+      '(' + (r.farm.breakeven_share_p10 * 100).toFixed(4) + '% of the P10 launch). Implied per $1: ' +
+      perDollar(r.farm.implied_per_dollar) + '; expected per $1: ' +
+      perDollar(r.farm.expected_per_dollar) + '; P10 per $1: ' +
       perDollar(r.farm.p10_implied_per_dollar) + '. ' +
-      verdictWhy(r) + ' — the verdict is netted at the P10 launch, the low end of the band.</p>' +
-      '<p class="note">Per-dollar and per-hour figures are screening ratios — the launch\'s ' +
-      'scale against what farming it costs — not returns: a farmer captures only a small share of any ' +
-      'launch, and no airdrop is promised.</p>' +
+      verdictWhy(r) + ' — the verdict is netted at the P10 launch.</p>' +
+      '<p class="note">Per-dollar and per-hour figures are screening ratios, not returns: a farmer ' +
+      'captures only a small share of any launch, and no airdrop is promised.</p>' +
       '<ol>' +
       r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') +
       '</ol>' +
@@ -524,6 +606,14 @@
   } else if (shot === 'validation') {
     render();
     document.getElementById('model').scrollIntoView();
+    return;
+  } else if (shot === 'twoblind') {
+    render();
+    document.getElementById('twoblind-h').scrollIntoView();
+    return;
+  } else if (shot === 'conformal') {
+    render();
+    document.getElementById('conformal-h').scrollIntoView();
     return;
   } else if (shot === 'odds') {
     render();

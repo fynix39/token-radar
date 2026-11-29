@@ -19,8 +19,10 @@ protocols as of 2026-11-14), scores every pre-token protocol, and writes:
   validation, the ablation and the launch odds in the top-level `model` block
 - `data.js` — the same board as a script the dashboard reads, no network
 - `dashboard/` — a static, sortable, filterable board with a detail view per
-  protocol, a KPI strip, a movers section, a validation panel with the
-  curve-form comparison, the per-term ablation and per-category errors, a launch
+  protocol, an integrity strip that recomputes its own numbers in the browser,
+  a KPI strip, a movers section, a validation panel with the
+  curve-form comparison, the two-blind term test, the conformal coverage table,
+  the per-term ablation and per-category errors, a launch
   odds section, a farm portfolio planner, a research note, the model source, and
   an audit of every protocol the board does not rank
 - `screenshots/` — the board, a detail view, the validation panel and the
@@ -28,7 +30,7 @@ protocols as of 2026-11-14), scores every pre-token protocol, and writes:
 - `dossier.json` — the summary the judge reads, built with the vendored
   `makefun-board` library
 
-## The model (`radar-6`)
+## The model (`radar-7`)
 
 The implied value follows only from the snapshot's own figures. The value model
 is a log-log comps curve FITTED on the protocols that already trade, on every
@@ -43,16 +45,33 @@ expected  = implied * launch_odds      (empirical cohort rate, category x age)
 On this snapshot the fit is `log(mcap) = 6.96 + 0.52 * log(TVL)` (R² 0.19,
 128 comps): bigger protocols trade at lower multiples, so the curve values size
 sub-linearly. There is no category effect and no growth, maturity or chain
-multiplier — a 35-config ablation put every post-fit term to the same blind
-tests that picked the curve form (leave-one-out plus a seeded random-half
-split), and none of them earned its keep: the top configs sit within 0.03 of
-each other, inside the split test's seed noise, so the simplest — the curve
-alone — prices the board. The best config keeping the full category effect
-(shrinkage k=5) ranks 18th of 35, and the effect only helps when shrunk almost
-to zero (2.66 at k=5, 2.59 at k=10, 2.50 at k=20, 2.47 at k=40 — within noise of
-the curve alone), which says the effect is noise, not signal. Age still enters the
-model — through the launch odds, not through a multiplier the blind test
+multiplier — but that is no longer decided by a tie band alone. A TWO-BLIND
+term test re-tests every post-fit term on leave-one-out over all 128 comps AND
+a chronological walk-forward over five listing-date cutoffs, in both framings
+(removing the term from the full model, and adding it alone to the curve-only
+model), with a 0.01 noise margin: a term is kept only when all four deltas
+clear the margin. None does — maturity helps leave-one-out by 0.070 when
+removed from the full model but hurts walk-forward by 0.018, the effect hurts
+both tests outright, growth clears neither test by more than the margin, and
+the chain term changes nothing — so the board prices on the fitted curve
+alone. Against the flat per-category multiple the curve improves walk-forward
+by ×1.49 (1.64 to 1.10) and leave-one-out by ×1.33 (1.63 to 1.22) in median
+|log error|. The legacy 35-config ablation (leave-one-out plus the seeded
+split) is kept in `board.json` as supporting evidence: the best config keeping
+the full category effect (shrinkage k=5) ranks 18th of 35, and the effect only
+helps when shrunk almost to zero (2.66 at k=5, 2.59 at k=10, 2.50 at k=20,
+2.47 at k=40), which says the effect is noise, not signal. Age still enters
+the model — through the launch odds, not through a multiplier the blind test
 rejected.
+
+Every row also carries a conformal 80% interval for its implied value, priced
+per category from the leave-one-out residuals (the 80th percentile of |log
+error|, finite-sample corrected; the global percentile where a category has
+fewer than eight comps). The coverage is tested blind — each comp's interval
+is built from the other comps only — and 82% of the 128 held-out comps fall
+inside their interval, against the 80% target. Canonical Bridge is the honest
+weak spot (50% on 8 comps, even with the widest half-width); RWA is the
+sharpest (half-width 0.88, 89% coverage).
 
 The launch odds are empirical cohort rates: over the 532 dated protocols that
 are neither exchanges nor versioned pools, 262 already have a token, and the
@@ -81,10 +100,17 @@ dashboard and in `board.json`:
 - **Random-half split** (seed 20261126): median absolute log error 1.31, 30%
   within 2×.
 - **Walk-forward split**: fit on the 48 comps listed up to 2024-02-18, tested on
-  the 47 newer ones: median absolute log error 1.13, 32% within 2×.
+  the 47 newer ones: median absolute log error 1.13, 32% within 2×. The term
+  test runs five such cutoffs (30/40/50/60/70% of dated comps) and takes the
+  median of the five folds' medians.
 - **Rank and value ranges**: the curve is refit 200 times on bootstrap
   resamples of the comps (seeded, so two runs agree byte for byte); every row
-  carries its p10–p90 rank range and its p10–p90 implied-value range.
+  carries its p10–p90 rank range and its p10–p90 implied-value range, plus its
+  conformal 80% interval (blind coverage 82% on 128 held-out comps).
+- **Integrity strip**: the dashboard recomputes a sample of implied values in
+  the browser from the fitted constants and shows PASS/FAIL with the worst
+  error, alongside checks that the coverage totals sum to 758, that all 40
+  watchlist protocols are ranked, and that every row's farm plan has six steps.
 - **Launch odds validated out of sample**: leave-one-out Brier 0.216 against
   the base rate's 0.250 and log loss 0.625 against 0.693; a time split (fit the
   odds table on the older half of the cohort by listing date, test it on the
@@ -108,7 +134,11 @@ age): six steps with a cost and a time each, gas figures fitted to the chain —
 and the cost is netted to the dollar (capital plus every transaction's gas over
 the hold: two to set up, one a week, one to exit), with an explicit time budget
 in hours, gas as a share of the capital, and the implied, expected and P10
-values per $1 of farm cost and per hour of work. The verdict per row is farm,
+values per $1 of farm cost and per hour of work. Every row also states its
+minimum viable capital — the smallest deposit at which the gas is at most half
+the capital — its expected value per hour of farm time, and its break-even
+share: the fraction of the launch a farmer would need to capture to cover the
+farm's net cost. The verdict per row is farm,
 thin or skip, netted at the P10 of the row's value range — the low end of the
 band, not the point estimate: a farm whose gas alone exceeds its capital, or
 whose P10 launch is under $1M implied, is a skip; gas over half the capital, or
